@@ -19,11 +19,12 @@ from orchestration.activities import DoclingActivities, format_of
 from orchestration.models import (
     CollectOutputsInput,
     ErrorType,
+    SubmitChunkingInput,
     SubmitConversionInput,
     TaskCompleted,
     TaskStatus,
 )
-from orchestration.tests.functional.fakes import FakeS3
+from fakes import FakeS3
 
 WORKFLOW_ID = "convert:docling-input/incoming/a.pdf"
 
@@ -238,6 +239,98 @@ async def test_collect_lists_recursively_through_jobkit_hash_dir(settings):
         "md": [f"{prefix}0123456789ab/a.md"],
         "doctags": [f"{prefix}0123456789ab/a.doctags.txt"],
     }
+    assert s3.calls == [{"Bucket": "out", "Prefix": prefix}]
+
+
+CHUNK_WORKFLOW_ID = "chunk:docling-input/incoming/a.pdf:0123456789ab"
+JSON_KEY = "temporal/docling-input/incoming/a.pdf/convert/h/a.json"
+
+
+async def test_submit_chunking_feeds_the_converted_json_back_as_json_docling(
+    settings,
+):
+    seen = {}
+    options = {"chunker": "hybrid", "max_tokens": 512}
+
+    task_id = await _env(CHUNK_WORKFLOW_ID).run(
+        _activities(settings, _capture_submit(seen)).submit_chunking,
+        SubmitChunkingInput(
+            bucket="docling-input",
+            key="incoming/a.pdf",
+            json_key=JSON_KEY,
+            chunking_id="0123456789ab",
+            chunking_options=options,
+        ),
+    )
+
+    assert task_id == "t-1"
+    # Same batch endpoint as conversion: the only one that reads S3 sources
+    # and honors an S3 target for chunks.
+    assert seen["path"] == "/v1/convert/source/batch"
+    body = seen["body"]
+    assert (body["sources"][0]["bucket"], body["sources"][0]["key_prefix"]) == (
+        "out",
+        JSON_KEY,
+    )
+    assert (body["target"]["bucket"], body["target"]["key_prefix"]) == (
+        "out",
+        "temporal/docling-input/incoming/a.pdf/chunk/0123456789ab/",
+    )
+    assert body["options"] == {
+        "from_formats": ["json_docling"],
+        "to_formats": ["chunks"],
+        "chunking_options": options,
+    }
+    assert body["callbacks"][0]["url"] == (
+        "http://relay.test/v1/callbacks/"
+        "chunk%3Adocling-input%2Fincoming%2Fa.pdf%3A0123456789ab"
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "error_type", "retryable"),
+    [
+        (HTTPStatus.TOO_MANY_REQUESTS, ErrorType.QUEUE_FULL, True),
+        (HTTPStatus.UNPROCESSABLE_ENTITY, ErrorType.SUBMIT_REJECTED, False),
+    ],
+)
+async def test_submit_chunking_classifies_upstream_errors_like_conversion(
+    settings, status, error_type, retryable
+):
+    acts = _activities(settings, lambda _: httpx.Response(status, text="nope"))
+
+    with pytest.raises(ApplicationError) as exc:
+        await _env(CHUNK_WORKFLOW_ID).run(
+            acts.submit_chunking,
+            SubmitChunkingInput("docling-input", "incoming/a.pdf", JSON_KEY, "x", {}),
+        )
+
+    assert exc.value.type == error_type
+    assert exc.value.non_retryable is not retryable
+
+
+async def test_collect_lists_an_explicit_prefix(settings):
+    prefix = "temporal/docling-input/incoming/a.pdf/chunk/0123456789ab/"
+    s3 = FakeS3(
+        [
+            f"{prefix}fedcba987654/a.chunks.jsonl",
+            # The document's conversion and another configuration's chunks.
+            "temporal/docling-input/incoming/a.pdf/convert/h/a.json",
+            "temporal/docling-input/incoming/a.pdf/chunk/ffffffffffff/x/a.chunks.jsonl",
+        ]
+    )
+    acts = _activities(
+        settings, lambda _: httpx.Response(HTTPStatus.INTERNAL_SERVER_ERROR), s3=s3
+    )
+
+    collected = await _env(CHUNK_WORKFLOW_ID).run(
+        acts.collect_outputs,
+        CollectOutputsInput(
+            bucket="docling-input", key="incoming/a.pdf", prefix=prefix
+        ),
+    )
+
+    assert collected.outputs == {"chunks": [f"{prefix}fedcba987654/a.chunks.jsonl"]}
     assert s3.calls == [{"Bucket": "out", "Prefix": prefix}]
 
 

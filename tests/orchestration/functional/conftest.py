@@ -19,7 +19,7 @@ from temporalio.testing import WorkflowEnvironment
 from orchestration.activities import DoclingActivities
 from orchestration.config import Settings
 from orchestration.docling_client import convert_output_prefix
-from orchestration.tests.functional.fakes import FakeS3
+from fakes import FakeS3
 from orchestration.worker import build_workers
 
 
@@ -65,9 +65,10 @@ async def workflow_env(test_server_path):
 def real_workers(workflow_env, settings):
     """worker.build_workers' two workers -- the deployed process's exact
     setup -- running the real activities against a FakeDocling, with a json
-    output in (fake) S3 for each of `keys` in `bucket`."""
+    output in (fake) S3 for each of `keys` in `bucket`, plus any
+    `extra_keys` (e.g. chunk outputs)."""
 
-    def build(docling, bucket: str, keys: list[str]):
+    def build(docling, bucket: str, keys: list[str], extra_keys: tuple[str, ...] = ()):
         http = httpx.AsyncClient(
             base_url=settings.docling_serve_url, transport=httpx.MockTransport(docling)
         )
@@ -76,6 +77,7 @@ def real_workers(workflow_env, settings):
                 f"{convert_output_prefix(settings, bucket, key)}h/{key}.json"
                 for key in keys
             ]
+            + list(extra_keys)
         )
         return build_workers(
             workflow_env.client, DoclingActivities(settings, http, s3), settings

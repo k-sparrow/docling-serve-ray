@@ -27,6 +27,8 @@ from temporalio.worker import Replayer, Worker
 from orchestration.config import get_settings
 from orchestration.models import (
     DEFAULT_SAFETY_POLL_INTERVAL_SECONDS,
+    ChunkInput,
+    ChunkResult,
     SUBMIT_TASK_QUEUE,
     TASK_COMPLETED_SIGNAL,
     TASK_QUEUE,
@@ -35,14 +37,17 @@ from orchestration.models import (
     ConvertInput,
     ConvertResult,
     ErrorType,
+    SubmitChunkingInput,
     SubmitConversionInput,
     TaskCompleted,
     TaskOutcome,
     TaskStatus,
+    chunking_id,
 )
 from orchestration.workflows import (
     MAX_SUBMISSIONS,
     SAFETY_POLL_JITTER,
+    ChunkDocumentWorkflow,
     ConvertDocumentWorkflow,
 )
 
@@ -53,7 +58,8 @@ JSON_AND_MD = {
 
 
 class Mocks:
-    """Scriptable stand-ins for the four activities, recording calls.
+    """Scriptable stand-ins for the activities, recording calls. Both submit
+    activities count as "submit"; each records its own inputs.
 
     check_script: what each check_task call reports, in order (the last
     step repeats) -- "running" (still in progress), "success", "failed",
@@ -71,6 +77,8 @@ class Mocks:
     ):
         self.calls: Counter = Counter()
         self.submitted: list[SubmitConversionInput] = []
+        self.chunk_submitted: list[SubmitChunkingInput] = []
+        self.collected: list[CollectOutputsInput] = []
         self._check_script = list(check_script or ["success"])
         self._submit_failures = submit_failures
         self._outcome = outcome or TaskOutcome("unset", 1, 0, 0)
@@ -85,6 +93,14 @@ class Mocks:
                 await submit_gate.wait()
             self.submitted.append(inp)
             return f"task-{len(self.submitted)}"
+
+        @activity.defn(name="submit_chunking")
+        async def submit_chunking(inp: SubmitChunkingInput) -> str:
+            self.calls["submit"] += 1
+            if activity.info().attempt <= self._submit_failures:
+                raise ApplicationError("queue full", type=ErrorType.QUEUE_FULL)
+            self.chunk_submitted.append(inp)
+            return f"task-{len(self.chunk_submitted)}"
 
         @activity.defn(name="check_task")
         async def check_task(task_id: str) -> TaskCompleted | None:
@@ -119,9 +135,10 @@ class Mocks:
         @activity.defn(name="collect_outputs")
         async def collect_outputs(inp: CollectOutputsInput) -> CollectedOutputs:
             self.calls["collect"] += 1
+            self.collected.append(inp)
             return CollectedOutputs(bucket="out", outputs=self._outputs)
 
-        self.submit = submit_conversion
+        self.submits = [submit_conversion, submit_chunking]
         self.main = [check_task, fetch_outcome, collect_outputs]
 
 
@@ -131,10 +148,10 @@ async def workers(env, mocks: Mocks):
         Worker(
             env.client,
             task_queue=TASK_QUEUE,
-            workflows=[ConvertDocumentWorkflow],
+            workflows=[ConvertDocumentWorkflow, ChunkDocumentWorkflow],
             activities=mocks.main,
         ),
-        Worker(env.client, task_queue=SUBMIT_TASK_QUEUE, activities=[mocks.submit]),
+        Worker(env.client, task_queue=SUBMIT_TASK_QUEUE, activities=mocks.submits),
     ):
         yield
 
@@ -475,4 +492,161 @@ async def test_changed_timeouts_replay_without_nondeterminism(
     replay = await Replayer(workflows=[ConvertDocumentWorkflow]).replay_workflow(
         history
     )
+    assert replay.replay_failure is None
+
+
+# --- ChunkDocumentWorkflow ---------------------------------------------------
+# The task lifecycle (callbacks, safety polls, TaskLost, verdict) is the one
+# ConvertDocumentWorkflow runs and the tests above cover in depth; these pin
+# what chunking adds on top of it, and that it really is the same lifecycle.
+
+CHUNK_OPTIONS = {"chunker": "hybrid", "max_tokens": 512}
+CHUNK_ID = chunking_id(CHUNK_OPTIONS)
+CHUNKS_KEY = f"temporal/b/k/chunk/{CHUNK_ID}/h/k.chunks.jsonl"
+JSON_KEY = "temporal/b/k/convert/h/k.json"
+
+
+async def run_chunk(
+    env, mocks: Mocks, *, signals: tuple[dict, ...] = (), **inp
+) -> ChunkResult:
+    async with workers(env, mocks):
+        handle = await env.client.start_workflow(
+            ChunkDocumentWorkflow.run,
+            ChunkInput(
+                **{
+                    "bucket": "b",
+                    "key": "k",
+                    "json_key": JSON_KEY,
+                    "chunking_options": CHUNK_OPTIONS,
+                    **inp,
+                }
+            ),
+            id=f"test-{uuid.uuid4()}",
+            task_queue=TASK_QUEUE,
+        )
+        for event in signals:
+            await handle.signal(TASK_COMPLETED_SIGNAL, event)
+        return await handle.result()
+
+
+def chunk_mocks(**kwargs) -> Mocks:
+    return Mocks(outputs={"chunks": [CHUNKS_KEY]}, **kwargs)
+
+
+async def test_chunk_callback_returns_the_chunks_file(workflow_env):
+    mocks = chunk_mocks()
+
+    result = await run_chunk(
+        workflow_env, mocks, signals=(callback("task-1", "success"),)
+    )
+
+    assert result == ChunkResult(
+        task_id="task-1",
+        chunks_key=CHUNKS_KEY,
+        output_bucket="out",
+        chunking_id=CHUNK_ID,
+        submissions=1,
+        safety_polls=0,
+    )
+    # Submitted on the serial queue (the mock only exists there), with the
+    # converted JSON as the source and the options passed through.
+    (submitted,) = mocks.chunk_submitted
+    assert submitted == SubmitChunkingInput(
+        bucket="b",
+        key="k",
+        json_key=JSON_KEY,
+        chunking_id=CHUNK_ID,
+        chunking_options=CHUNK_OPTIONS,
+    )
+    (collected,) = mocks.collected
+    assert collected.prefix == f"temporal/b/k/chunk/{CHUNK_ID}/"
+    assert mocks.calls == Counter(submit=1, outcome=1, collect=1)
+
+
+async def test_chunk_id_ignores_option_key_order(workflow_env):
+    reordered = dict(reversed(list(CHUNK_OPTIONS.items())))
+    assert list(reordered) != list(CHUNK_OPTIONS)
+
+    result = await run_chunk(
+        workflow_env,
+        chunk_mocks(),
+        signals=(callback("task-1", "success"),),
+        chunking_options=reordered,
+    )
+
+    assert result.chunking_id == CHUNK_ID
+
+
+async def test_chunk_failure_is_chunking_failed(workflow_env):
+    mocks = chunk_mocks()
+
+    with pytest.raises(WorkflowFailureError) as exc:
+        await run_chunk(
+            workflow_env,
+            mocks,
+            signals=(callback("task-1", "failure", "not a docling json"),),
+        )
+
+    assert exc.value.cause.type == ErrorType.CHUNKING_FAILED
+    assert "not a docling json" in str(exc.value.cause)
+    assert mocks.calls == Counter(submit=1)
+
+
+async def test_chunk_that_produced_nothing_is_chunking_failed(workflow_env):
+    mocks = chunk_mocks(outcome=TaskOutcome("x", 0, 0, 1))
+
+    with pytest.raises(WorkflowFailureError) as exc:
+        await run_chunk(workflow_env, mocks)
+
+    assert exc.value.cause.type == ErrorType.CHUNKING_FAILED
+    assert JSON_KEY in str(exc.value.cause)
+    assert mocks.calls["collect"] == 0
+
+
+async def test_chunk_rides_the_same_lifecycle_lost_task_then_safety_poll(
+    workflow_env,
+):
+    # No callback at all: safety polls find the first task lost and the
+    # resubmitted one done.
+    mocks = chunk_mocks(check_script=["lost", "success"])
+
+    result = await run_chunk(workflow_env, mocks)
+
+    assert (result.task_id, result.submissions, result.safety_polls) == (
+        "task-2",
+        2,
+        2,
+    )
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [[], [CHUNKS_KEY, f"temporal/b/k/chunk/{CHUNK_ID}/other/k.chunks.jsonl"]],
+    ids=["none", "two"],
+)
+async def test_chunk_needs_exactly_one_chunks_file(workflow_env, chunks):
+    mocks = Mocks(outputs={"chunks": chunks} if chunks else {})
+
+    with pytest.raises(WorkflowFailureError) as exc:
+        await run_chunk(workflow_env, mocks, signals=(callback("task-1", "success"),))
+
+    assert exc.value.cause.type == ErrorType.MISSING_OUTPUTS
+    assert f"found {len(chunks)}" in str(exc.value.cause)
+
+
+async def test_chunk_history_replays_without_nondeterminism(workflow_env):
+    mocks = chunk_mocks(check_script=["running", "success"])
+    async with workers(workflow_env, mocks):
+        handle = await workflow_env.client.start_workflow(
+            ChunkDocumentWorkflow.run,
+            ChunkInput(
+                bucket="b", key="k", json_key=JSON_KEY, chunking_options=CHUNK_OPTIONS
+            ),
+            id=f"test-{uuid.uuid4()}",
+            task_queue=TASK_QUEUE,
+        )
+        await handle.result()
+        history = await handle.fetch_history()
+
+    replay = await Replayer(workflows=[ChunkDocumentWorkflow]).replay_workflow(history)
     assert replay.replay_failure is None

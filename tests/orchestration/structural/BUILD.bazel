@@ -1,0 +1,13 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+load("@container_structure_test//:defs.bzl", "container_structure_test")
+
+# The worker image's layout: binary, runfiles, interpreter, ownership.
+container_structure_test(
+    name = "structure_test",
+    configs = ["structure_test.yaml"],
+    image = "//src/orchestration:transitioned_image",
+)

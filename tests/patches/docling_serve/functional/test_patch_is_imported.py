@@ -1,6 +1,6 @@
 """Integration-level check that the app.py patch is what actually gets imported.
 
-The container structure test in this package proves the patched app.py
+The container structure test in ../structural proves the patched app.py
 exists at the right filesystem path in the real (Docker-merged) image. It
 cannot prove Python's import machinery actually resolves to that file rather
 than a shadowed duplicate -- that's a real, distinct failure mode: Artemis
@@ -20,10 +20,10 @@ import pytest
 pytestmark = pytest.mark.integration
 
 # CI loads only the CPU-patched variant (see tests/ci/docker-compose.cpu.yml
-# and BUILD.bazel's :tarball.cpu) since GitHub-hosted runners have no GPU --
-# the GPU tag is never `docker load`-ed there and isn't pushed to a registry,
-# so pulling it fails outright. Same opt-in env var the compose-based
-# integration/e2e conftest.py fixtures key off of.
+# and //src/patches/docling_serve:tarball.cpu) since GitHub-hosted runners
+# have no GPU -- the GPU tag is never `docker load`-ed there and isn't pushed
+# to a registry, so pulling it fails outright. Same opt-in env var the
+# compose-based integration/e2e conftest.py fixtures key off of.
 _IMAGE = (
     "docling-serve-ray-patched:v1.36.0-bazel-cpu"
     if os.environ.get("DOCLING_COMPOSE_CPU_OVERLAY")

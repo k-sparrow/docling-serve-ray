@@ -130,9 +130,9 @@ test_suite(
     # has.
     tags = ["manual"],
     tests = [
-        "//src/patches/docling_serve:test_patch_is_imported",
         "//tests/e2e:test_stack",
         "//tests/integration:test_facade_docling_serve",
+        "//tests/patches/docling_serve/functional:test_patch_is_imported",
         "//tests/temporal:test_temporal_orchestration",
     ],
 )

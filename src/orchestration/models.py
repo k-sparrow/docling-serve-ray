@@ -5,6 +5,8 @@ JSON) with no imports beyond the standard library, so the workflow sandbox can
 load this module without passthrough.
 """
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -28,6 +30,16 @@ SUBMIT_TASK_QUEUE = "docling-submit"
 # (from_formats=["json_docling"]) without re-running the conversion pipeline.
 REQUIRED_FORMAT = "json"
 DEFAULT_TO_FORMATS = ["json", "md"]
+
+# Chunking is a second batch task over the converted DoclingDocument JSON:
+# from_formats=["json_docling"] loads it without re-running layout/OCR, and
+# to_formats=["chunks"] makes jobkit write {stem}.chunks.jsonl to the S3
+# target -- one JSON object per chunk.
+JSON_DOCLING_FORMAT = "json_docling"
+CHUNKS_FORMAT = "chunks"
+# docling-serve's own HybridChunker defaults (tokenizer
+# sentence-transformers/all-MiniLM-L6-v2, max_tokens from that tokenizer).
+DEFAULT_CHUNKING_OPTIONS: dict = {"chunker": "hybrid"}
 
 # Signal the callback relay (src/callback_relay) sends when docling-serve
 # reports a task finished. Part of the relay's contract, like TaskCompleted's
@@ -53,6 +65,7 @@ class ErrorType(StrEnum):
     SUBMIT_REJECTED = "SubmitRejected"
     TASK_LOST = "TaskLost"
     CONVERSION_FAILED = "ConversionFailed"
+    CHUNKING_FAILED = "ChunkingFailed"
     MISSING_OUTPUTS = "MissingOutputs"
     POLL_BUDGET_EXHAUSTED = "PollBudgetExhausted"
 
@@ -91,6 +104,9 @@ class SubmitConversionInput:
 class CollectOutputsInput:
     bucket: str
     key: str
+    # Output prefix to list. None: the document's convert prefix (what every
+    # ConvertDocumentWorkflow run passes).
+    prefix: str | None = None
 
 
 @dataclass
@@ -134,7 +150,60 @@ class ConvertResult:
     safety_polls: int
 
 
+@dataclass
+class ChunkInput:
+    # The source document's coordinates: they name the workflow and the
+    # output prefix, so a document's chunks sit next to its conversion.
+    bucket: str
+    key: str
+    # The converted DoclingDocument JSON to chunk, in the output bucket
+    # (ConvertResult.outputs["json"][0]).
+    json_key: str
+    # docling-serve's chunking_options (HybridChunkerOptions or
+    # HierarchicalChunkerOptions, discriminated by "chunker"), forwarded
+    # untouched.
+    chunking_options: dict = field(
+        default_factory=lambda: dict(DEFAULT_CHUNKING_OPTIONS)
+    )
+    safety_poll_interval_seconds: int = DEFAULT_SAFETY_POLL_INTERVAL_SECONDS
+    max_safety_polls: int = DEFAULT_MAX_SAFETY_POLLS
+
+
+@dataclass
+class SubmitChunkingInput:
+    bucket: str
+    key: str
+    json_key: str
+    chunking_id: str
+    chunking_options: dict
+
+
+@dataclass
+class ChunkResult:
+    task_id: str
+    # The .chunks.jsonl docling wrote, in the output bucket.
+    chunks_key: str
+    output_bucket: str
+    chunking_id: str
+    submissions: int
+    safety_polls: int
+
+
+def chunking_id(chunking_options: dict) -> str:
+    """Stable id of a chunking configuration: equal options (in any key
+    order) give the same id. It keeps different configurations of one
+    document apart -- separate workflow ids and output prefixes -- while
+    re-running the same one overwrites its previous chunks."""
+    canonical = json.dumps(chunking_options, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()[:12]
+
+
 def workflow_id_for_convert(bucket: str, key: str) -> str:
     """One workflow per document: re-starting a still-running conversion of
     the same object is rejected by Temporal instead of submitted twice."""
     return f"convert:{bucket}/{key}"
+
+
+def workflow_id_for_chunk(bucket: str, key: str, chunking_options: dict) -> str:
+    """One workflow per document and chunking configuration."""
+    return f"chunk:{bucket}/{key}:{chunking_id(chunking_options)}"
