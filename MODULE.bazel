@@ -62,6 +62,14 @@ pip.parse(
 )
 use_repo(pip, "pip")
 
+# uv for `bazel run //:requirements.update` (the lock rule in the root
+# BUILD.bazel). rules_python registers the uv toolchains but only builds them
+# for a version the root module asks for; this is the uv the lock was last
+# compiled with by hand, so the toolchain reproduces it. The binary is
+# fetched from uv's GitHub release, checked against its dist-manifest.json.
+uv = use_extension("@rules_python//python/uv:uv.bzl", "uv")
+uv.configure(version = "0.11.24")
+
 # py_binary + py_image_layer for Python images, the pattern rules_oci's Python
 # guide points to (aspect-build/bazel-examples/oci_python_image) and Artemis
 # uses: the binary runs from a venv over rules_python's hermetic interpreter

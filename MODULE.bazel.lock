@@ -1135,24 +1135,138 @@
     "@@rules_python+//python/uv:uv.bzl%uv": {
       "general": {
         "bzlTransitiveDigest": "477hS4MXeJ7LqPNLTqL+1ltraV5lqwOw3tEXWqnJRt8=",
-        "usagesDigest": "icnInV8HDGrRQf9x8RMfxWfBHgT3OgRlYovS/9POEJw=",
+        "usagesDigest": "8EDyTxFfl8o5ZixS+vxPdLY8n+tBbJt29sxzyoQV1Ao=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
         "envVariables": {},
         "generatedRepoSpecs": {
+          "uv_0_11_24_aarch64_apple_darwin": {
+            "repoRuleId": "@@rules_python+//python/uv/private:uv_repository.bzl%uv_repository",
+            "attributes": {
+              "version": "0.11.24",
+              "platform": "aarch64-apple-darwin",
+              "urls": [
+                "https://github.com/astral-sh/uv/releases/download/0.11.24/uv-aarch64-apple-darwin.tar.gz"
+              ],
+              "sha256": "7578c6087c5cd76981732b1f5d126248101faebdf81016ba780a65ce03653cdf"
+            }
+          },
+          "uv_0_11_24_aarch64_unknown_linux_gnu": {
+            "repoRuleId": "@@rules_python+//python/uv/private:uv_repository.bzl%uv_repository",
+            "attributes": {
+              "version": "0.11.24",
+              "platform": "aarch64-unknown-linux-gnu",
+              "urls": [
+                "https://github.com/astral-sh/uv/releases/download/0.11.24/uv-aarch64-unknown-linux-gnu.tar.gz"
+              ],
+              "sha256": "e22c66d36a0098b17cff80a8647e0b8c58202af899d4e9eb820fc7ad126435a1"
+            }
+          },
+          "uv_0_11_24_powerpc64le_unknown_linux_gnu": {
+            "repoRuleId": "@@rules_python+//python/uv/private:uv_repository.bzl%uv_repository",
+            "attributes": {
+              "version": "0.11.24",
+              "platform": "powerpc64le-unknown-linux-gnu",
+              "urls": [
+                "https://github.com/astral-sh/uv/releases/download/0.11.24/uv-powerpc64le-unknown-linux-gnu.tar.gz"
+              ],
+              "sha256": "29db3e6f7422f027d14f5718fe3efa4b6b475ada234d7b10b6002ba1367cdc08"
+            }
+          },
+          "uv_0_11_24_s390x_unknown_linux_gnu": {
+            "repoRuleId": "@@rules_python+//python/uv/private:uv_repository.bzl%uv_repository",
+            "attributes": {
+              "version": "0.11.24",
+              "platform": "s390x-unknown-linux-gnu",
+              "urls": [
+                "https://github.com/astral-sh/uv/releases/download/0.11.24/uv-s390x-unknown-linux-gnu.tar.gz"
+              ],
+              "sha256": "a0baa1dc34efcb896c8e82e0844b10e308cf48fb1f5060cef6d12ea5a801c3f7"
+            }
+          },
+          "uv_0_11_24_x86_64_apple_darwin": {
+            "repoRuleId": "@@rules_python+//python/uv/private:uv_repository.bzl%uv_repository",
+            "attributes": {
+              "version": "0.11.24",
+              "platform": "x86_64-apple-darwin",
+              "urls": [
+                "https://github.com/astral-sh/uv/releases/download/0.11.24/uv-x86_64-apple-darwin.tar.gz"
+              ],
+              "sha256": "8e026ec796a2760c33c832298b0910bf07fb369d00cc075761c321923ac37522"
+            }
+          },
+          "uv_0_11_24_x86_64_pc_windows_msvc": {
+            "repoRuleId": "@@rules_python+//python/uv/private:uv_repository.bzl%uv_repository",
+            "attributes": {
+              "version": "0.11.24",
+              "platform": "x86_64-pc-windows-msvc",
+              "urls": [
+                "https://github.com/astral-sh/uv/releases/download/0.11.24/uv-x86_64-pc-windows-msvc.zip"
+              ],
+              "sha256": "af9573a2e36f7020b18ec5fdde20117aae74bbad3f4acb3dc3fc03319f1aa083"
+            }
+          },
+          "uv_0_11_24_x86_64_unknown_linux_gnu": {
+            "repoRuleId": "@@rules_python+//python/uv/private:uv_repository.bzl%uv_repository",
+            "attributes": {
+              "version": "0.11.24",
+              "platform": "x86_64-unknown-linux-gnu",
+              "urls": [
+                "https://github.com/astral-sh/uv/releases/download/0.11.24/uv-x86_64-unknown-linux-gnu.tar.gz"
+              ],
+              "sha256": "5ce1ad074a78f96c5c8122088bb85a12eb282195bc1453151a48762e4fc31fed"
+            }
+          },
           "uv": {
             "repoRuleId": "@@rules_python+//python/uv/private:uv_toolchains_repo.bzl%uv_toolchains_repo",
             "attributes": {
               "toolchain_type": "'@@rules_python+//python/uv:uv_toolchain_type'",
               "toolchain_names": [
-                "none"
+                "0_11_24_aarch64_apple_darwin",
+                "0_11_24_aarch64_unknown_linux_gnu",
+                "0_11_24_powerpc64le_unknown_linux_gnu",
+                "0_11_24_s390x_unknown_linux_gnu",
+                "0_11_24_x86_64_apple_darwin",
+                "0_11_24_x86_64_pc_windows_msvc",
+                "0_11_24_x86_64_unknown_linux_gnu"
               ],
               "toolchain_implementations": {
-                "none": "'@@rules_python+//python:none'"
+                "0_11_24_aarch64_apple_darwin": "@uv_0_11_24_aarch64_apple_darwin//:uv_toolchain",
+                "0_11_24_aarch64_unknown_linux_gnu": "@uv_0_11_24_aarch64_unknown_linux_gnu//:uv_toolchain",
+                "0_11_24_powerpc64le_unknown_linux_gnu": "@uv_0_11_24_powerpc64le_unknown_linux_gnu//:uv_toolchain",
+                "0_11_24_s390x_unknown_linux_gnu": "@uv_0_11_24_s390x_unknown_linux_gnu//:uv_toolchain",
+                "0_11_24_x86_64_apple_darwin": "@uv_0_11_24_x86_64_apple_darwin//:uv_toolchain",
+                "0_11_24_x86_64_pc_windows_msvc": "@uv_0_11_24_x86_64_pc_windows_msvc//:uv_toolchain",
+                "0_11_24_x86_64_unknown_linux_gnu": "@uv_0_11_24_x86_64_unknown_linux_gnu//:uv_toolchain"
               },
               "toolchain_compatible_with": {
-                "none": [
-                  "@platforms//:incompatible"
+                "0_11_24_aarch64_apple_darwin": [
+                  "'@@platforms//os:macos'",
+                  "'@@platforms//cpu:aarch64'"
+                ],
+                "0_11_24_aarch64_unknown_linux_gnu": [
+                  "'@@platforms//os:linux'",
+                  "'@@platforms//cpu:aarch64'"
+                ],
+                "0_11_24_powerpc64le_unknown_linux_gnu": [
+                  "'@@platforms//os:linux'",
+                  "'@@platforms//cpu:ppc64le'"
+                ],
+                "0_11_24_s390x_unknown_linux_gnu": [
+                  "'@@platforms//os:linux'",
+                  "'@@platforms//cpu:s390x'"
+                ],
+                "0_11_24_x86_64_apple_darwin": [
+                  "'@@platforms//os:macos'",
+                  "'@@platforms//cpu:x86_64'"
+                ],
+                "0_11_24_x86_64_pc_windows_msvc": [
+                  "'@@platforms//os:windows'",
+                  "'@@platforms//cpu:x86_64'"
+                ],
+                "0_11_24_x86_64_unknown_linux_gnu": [
+                  "'@@platforms//os:linux'",
+                  "'@@platforms//cpu:x86_64'"
                 ]
               },
               "toolchain_target_settings": {}
