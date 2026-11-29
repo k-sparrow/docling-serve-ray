@@ -13,19 +13,16 @@ This image used to carry a second patch, docling-jobkit's models.py
 broke every S3-source batch conversion under Ray's cross-replica pickling --
 see //upstream-issue-draft.md). That fix landed upstream as
 docling-project/docling-jobkit#263 (jobkit v3.8.1, first shipped in
-docling-serve v1.36.0), so the overlay was dropped; the structure test below
-keeps asserting the base image still has it, so a future base bump can't
-silently regress it.
+docling-serve v1.36.0), so the overlay was dropped; the structure test in
+//tests/patches/docling_serve/structural keeps asserting the base image still
+has it, so a future base bump can't silently regress it.
 
 See ./Containerfile for the plain `docker build` equivalent (kept as the
 non-Bazel fallback).
 """
 
 load("@aspect_bazel_lib//lib:tar.bzl", "mtree_mutate", "mtree_spec", "tar")
-load("@container_structure_test//:defs.bzl", "container_structure_test")
-load("@pip//:requirements.bzl", "requirement")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
-load("//tools/testing:pytest.bzl", py_test = "pytest_test")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -77,30 +74,6 @@ oci_image(
     name = "image.cpu",
     base = "@docling-serve-cpu",
     tars = [":app.py.pkg"],
-)
-
-container_structure_test(
-    name = "structure_test",
-    configs = ["tests/structural/structure_test.yaml"],
-    image = ":image",
-)
-
-py_test(
-    name = "test_patch_is_imported",
-    srcs = ["tests/functional/test_patch_is_imported.py"],
-    # Shells out to the real Docker daemon (docker.from_env()) -- needs the
-    # host's Docker socket, which Bazel's sandbox doesn't expose. Also
-    # depends on `bazel run //src/patches/docling_serve:tarball` already
-    # having loaded the image locally; not run as part of a plain
-    # `bazel test //...`.
-    tags = [
-        "integration",
-        "local",
-        "manual",
-    ],
-    deps = [
-        requirement("docker"),
-    ],
 )
 
 # bazel run //src/patches/docling_serve:tarball

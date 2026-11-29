@@ -20,6 +20,11 @@ How it ends when docling can't deliver, as real docling reports it:
 
 And what it rides out: a Temporal server restart, and a relay holding the
 wrong callback token.
+
+ChunkDocumentWorkflow runs the same task lifecycle, so it gets the two
+checks only the real stack can make: that a batch task fed the converted
+JSON really writes .chunks.jsonl to S3 (and wakes the workflow by callback),
+and how it ends when that JSON isn't there.
 """
 
 import asyncio
@@ -39,8 +44,16 @@ from temporalio.client import (
     WorkflowHandle,
 )
 
-from orchestration.models import TASK_QUEUE, ConvertInput, ConvertResult, ErrorType
-from orchestration.workflows import ConvertDocumentWorkflow
+from orchestration.models import (
+    TASK_QUEUE,
+    ChunkInput,
+    ChunkResult,
+    ConvertInput,
+    ConvertResult,
+    ErrorType,
+    chunking_id,
+)
+from orchestration.workflows import ChunkDocumentWorkflow, ConvertDocumentWorkflow
 
 pytestmark = pytest.mark.integration
 
@@ -379,3 +392,63 @@ async def test_a_relay_with_the_wrong_token_leaves_workflows_to_safety_polls(
     assert await _signals(handle) == 0
     assert result.safety_polls >= 1
     assert result.outputs["json"]
+
+
+_CHUNKING = {"chunker": "hybrid", "max_tokens": 256, "include_raw_text": True}
+
+
+async def _start_chunk(client, key: str, json_key: str) -> WorkflowHandle:
+    return await client.start_workflow(
+        ChunkDocumentWorkflow.run,
+        ChunkInput(
+            bucket="docling-input",
+            key=key,
+            json_key=json_key,
+            chunking_options=_CHUNKING,
+            safety_poll_interval_seconds=_NO_SAFETY_POLL,
+        ),
+        id=f"chunk:docling-input/{key}:{chunking_id(_CHUNKING)}",
+        task_queue=TASK_QUEUE,
+    )
+
+
+async def test_chunking_a_conversion_writes_chunks_to_s3(temporal_client, s3):
+    key = _upload(s3)
+    converted: ConvertResult = await asyncio.wait_for(
+        (await _start(temporal_client, key)).result(), timeout=600
+    )
+    (json_key,) = converted.outputs["json"]
+
+    handle = await _start_chunk(temporal_client, key, json_key)
+    result: ChunkResult = await asyncio.wait_for(handle.result(), timeout=600)
+
+    # Woken by docling's callback, like a conversion.
+    assert (result.submissions, result.safety_polls) == (1, 0)
+    assert await _signals(handle) >= 1
+    assert result.chunks_key.startswith(
+        f"temporal/docling-input/{key}/chunk/{chunking_id(_CHUNKING)}/"
+    )
+    assert result.chunks_key.endswith(".chunks.jsonl")
+    body = s3.get_object(Bucket=result.output_bucket, Key=result.chunks_key)["Body"]
+    records = [json.loads(line) for line in body.read().decode().splitlines() if line]
+    assert records
+    assert [r["chunk_index"] for r in records] == list(range(len(records)))
+    for record in records:
+        assert record["text"]
+        # include_raw_text reached the chunker: the un-contextualized text.
+        assert record["raw_text"]
+        assert record["page_numbers"]
+
+
+async def test_chunking_a_json_that_is_not_there_fails(temporal_client, s3):
+    key = _upload(s3)
+    missing = f"temporal/docling-input/{key}/convert/nope/{uuid.uuid4()}.json"
+
+    handle = await _start_chunk(temporal_client, key, missing)
+    with pytest.raises(WorkflowFailureError) as exc:
+        await asyncio.wait_for(handle.result(), timeout=600)
+
+    # Whichever way docling reports it -- a failed task, or a successful one
+    # that chunked nothing -- the workflow ends ChunkingFailed, never with
+    # an empty or stale chunks file.
+    assert exc.value.cause.type == ErrorType.CHUNKING_FAILED

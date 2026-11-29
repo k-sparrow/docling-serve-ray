@@ -12,7 +12,6 @@ image. Bazel is the only build: there is no Containerfile.
 
 load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_library")
-load("@container_structure_test//:defs.bzl", "container_structure_test")
 load("@pip//:requirements.bzl", "requirement")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 
@@ -58,15 +57,22 @@ py_binary(
     deps = [":worker_lib"],
 )
 
+py_library(
+    name = "starter_lib",
+    srcs = ["starter.py"],
+    imports = [".."],
+    deps = [
+        ":orchestration_lib",
+        requirement("boto3"),
+    ],
+)
+
 py_binary(
     name = "start",
     srcs = ["starter.py"],
     imports = [".."],
     main = "starter.py",
-    deps = [
-        ":orchestration_lib",
-        requirement("boto3"),
-    ],
+    deps = [":starter_lib"],
 )
 
 # The base image's unprivileged `ubuntu` user (uid/gid 1000). The worker runs
@@ -94,12 +100,6 @@ platform_transition_filegroup(
     name = "transitioned_image",
     srcs = [":image"],
     target_platform = "//tools/platforms:linux_x86_64",
-)
-
-container_structure_test(
-    name = "structure_test",
-    configs = ["//src/orchestration/tests/structural:structure_test.yaml"],
-    image = ":transitioned_image",
 )
 
 # bazel run //src/orchestration:tarball

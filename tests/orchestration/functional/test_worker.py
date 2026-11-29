@@ -14,9 +14,10 @@ import uuid
 
 from temporalio.api.enums.v1 import EventType
 
-from orchestration.models import TASK_QUEUE, ConvertInput
-from orchestration.tests.functional.fakes import FakeDocling
-from orchestration.workflows import ConvertDocumentWorkflow
+from orchestration.docling_client import chunk_output_prefix, convert_output_prefix
+from orchestration.models import TASK_QUEUE, ChunkInput, ConvertInput, chunking_id
+from fakes import FakeDocling
+from orchestration.workflows import ChunkDocumentWorkflow, ConvertDocumentWorkflow
 
 BUCKET = "docling-input"
 
@@ -59,6 +60,46 @@ async def test_submits_run_one_at_a_time_across_a_burst_of_workflows(
     assert sorted(r.task_id for r in results) == sorted(
         f"task-{i}" for i in range(1, len(keys) + 1)
     )
+
+
+async def test_chunk_submits_share_the_one_serial_slot_with_conversions(
+    workflow_env, real_workers, settings
+):
+    # docling's queue-limit race doesn't care what a task does: chunk tasks
+    # take the same single submit slot as conversions.
+    docling = FakeDocling(submit_seconds=0.2)
+    options = {"chunker": "hybrid", "max_tokens": 256}
+    cid = chunking_id(options)
+    keys = [f"mixed-{i}.pdf" for i in range(3)]
+    chunk_files = [
+        f"{chunk_output_prefix(settings, BUCKET, key, cid)}h/{key}.chunks.jsonl"
+        for key in keys
+    ]
+    main, submit = real_workers(docling, BUCKET, keys, extra_keys=tuple(chunk_files))
+
+    async with main, submit:
+        handles = [await _start(workflow_env, key) for key in keys]
+        handles += [
+            await workflow_env.client.start_workflow(
+                ChunkDocumentWorkflow.run,
+                ChunkInput(
+                    bucket=BUCKET,
+                    key=key,
+                    json_key=f"{convert_output_prefix(settings, BUCKET, key)}h/{key}.json",
+                    chunking_options=options,
+                ),
+                id=f"test-{uuid.uuid4()}",
+                task_queue=TASK_QUEUE,
+            )
+            for key in keys
+        ]
+        await asyncio.wait_for(_all_submitted(docling, len(handles)), timeout=60)
+        results = [await h.result() for h in handles]
+
+    assert docling.submits == 2 * len(keys)
+    assert docling.max_in_flight == 1
+    # The real collect_outputs found each document's own chunks file.
+    assert [r.chunks_key for r in results[len(keys) :]] == chunk_files
 
 
 async def test_stopping_the_worker_lets_an_in_flight_submit_finish(

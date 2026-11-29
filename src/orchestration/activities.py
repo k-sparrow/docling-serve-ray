@@ -28,6 +28,7 @@ from temporalio.exceptions import ApplicationError
 
 from orchestration.config import Settings
 from orchestration.docling_client import (
+    build_batch_chunk_body,
     build_batch_convert_body,
     callback_specs,
     convert_output_prefix,
@@ -37,6 +38,7 @@ from orchestration.models import (
     CollectedOutputs,
     CollectOutputsInput,
     ErrorType,
+    SubmitChunkingInput,
     SubmitConversionInput,
     TaskCompleted,
     TaskOutcome,
@@ -92,17 +94,41 @@ class DoclingActivities:
             options=inp.options,
             callbacks=callback_specs(self._settings, activity.info().workflow_id),
         )
+        task_id = await self._submit_batch(body)
+        activity.logger.info(
+            "submitted s3://%s/%s as task %s", inp.bucket, inp.key, task_id
+        )
+        return task_id
+
+    @activity.defn
+    async def submit_chunking(self, inp: SubmitChunkingInput) -> str:
+        body = build_batch_chunk_body(
+            self._settings,
+            bucket=inp.bucket,
+            key=inp.key,
+            json_key=inp.json_key,
+            chunking_id=inp.chunking_id,
+            chunking_options=inp.chunking_options,
+            callbacks=callback_specs(self._settings, activity.info().workflow_id),
+        )
+        task_id = await self._submit_batch(body)
+        activity.logger.info(
+            "submitted chunking of s3://%s/%s (%s) as task %s",
+            self._settings.output_bucket,
+            inp.json_key,
+            inp.chunking_id,
+            task_id,
+        )
+        return task_id
+
+    async def _submit_batch(self, body: dict[str, Any]) -> str:
         response = await self._http.post(
             "/v1/convert/source/batch",
             json=body,
             headers=tenant_headers(self._settings),
         )
         _raise_for_upstream_status(response, action="submit")
-        task_id = response.json()["task_id"]
-        activity.logger.info(
-            "submitted s3://%s/%s as task %s", inp.bucket, inp.key, task_id
-        )
-        return task_id
+        return response.json()["task_id"]
 
     @activity.defn
     async def check_task(self, task_id: str) -> TaskCompleted | None:
@@ -148,7 +174,9 @@ class DoclingActivities:
     @activity.defn
     async def collect_outputs(self, inp: CollectOutputsInput) -> CollectedOutputs:
         bucket = self._settings.output_bucket
-        prefix = convert_output_prefix(self._settings, inp.bucket, inp.key)
+        prefix = inp.prefix or convert_output_prefix(
+            self._settings, inp.bucket, inp.key
+        )
         keys = await asyncio.to_thread(self._list_keys, bucket, prefix)
         outputs: dict[str, list[str]] = {}
         for key in sorted(keys):

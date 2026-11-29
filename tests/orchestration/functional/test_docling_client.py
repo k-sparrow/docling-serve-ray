@@ -10,7 +10,12 @@ which fails on any key the server would drop.
 import pytest
 from docling.datamodel.service.requests import BatchConvertSourcesRequest
 
-from orchestration.docling_client import build_batch_convert_body, callback_specs
+from orchestration.docling_client import (
+    build_batch_chunk_body,
+    build_batch_convert_body,
+    callback_specs,
+)
+from orchestration.models import chunking_id
 
 WORKFLOW_ID = "convert:docling-input/incoming/a b.pdf"
 
@@ -72,3 +77,61 @@ def test_round_trip_catches_keys_the_server_would_drop(settings):
 
     assert _as_server_sees_it(body) != body
     assert _as_server_sees_it(misnamed) != misnamed
+
+
+def _chunk_body(settings, chunking_options: dict) -> dict:
+    return build_batch_chunk_body(
+        settings,
+        bucket="docling-input",
+        key="incoming/a b.pdf",
+        json_key="temporal/docling-input/incoming/a b.pdf/convert/h/a b.json",
+        chunking_id=chunking_id(chunking_options),
+        chunking_options=chunking_options,
+        callbacks=callback_specs(settings, "chunk:docling-input/incoming/a b.pdf:x"),
+    )
+
+
+@pytest.mark.parametrize(
+    "chunking_options",
+    [
+        {"chunker": "hybrid"},
+        {
+            "chunker": "hybrid",
+            "max_tokens": 512,
+            "tokenizer": "Alibaba-NLP/gte-large-en-v1.5",
+            "merge_peers": False,
+            "include_raw_text": True,
+        },
+        {"chunker": "hierarchical", "use_markdown_tables": True},
+    ],
+)
+def test_chunk_body_matches_server_model(settings, chunking_options):
+    body = _chunk_body(settings, chunking_options)
+
+    assert _as_server_sees_it(body) == body
+
+
+def test_chunk_body_reads_the_converted_json_and_writes_per_configuration(settings):
+    options = {"chunker": "hybrid", "max_tokens": 256}
+    body = _chunk_body(settings, options)
+
+    (source,) = body["sources"]
+    assert (source["bucket"], source["key_prefix"]) == (
+        "out",
+        "temporal/docling-input/incoming/a b.pdf/convert/h/a b.json",
+    )
+    assert body["target"]["bucket"] == "out"
+    assert body["target"]["key_prefix"] == (
+        f"temporal/docling-input/incoming/a b.pdf/chunk/{chunking_id(options)}/"
+    )
+    assert body["options"] == {
+        "from_formats": ["json_docling"],
+        "to_formats": ["chunks"],
+        "chunking_options": options,
+    }
+
+
+def test_round_trip_catches_chunking_keys_the_server_would_drop(settings):
+    body = _chunk_body(settings, {"chunker": "hybrid", "max_token": 512})
+
+    assert _as_server_sees_it(body) != body

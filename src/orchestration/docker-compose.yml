@@ -184,6 +184,7 @@ services:
       # from the shell or a .env next to this file when set there, and left
       # unset in the container otherwise, so config.py's default applies.
       ORCH_SUBMIT_CONVERSION_START_TO_CLOSE_SECONDS:
+      ORCH_SUBMIT_CHUNKING_START_TO_CLOSE_SECONDS:
       ORCH_CHECK_TASK_START_TO_CLOSE_SECONDS:
       ORCH_FETCH_OUTCOME_START_TO_CLOSE_SECONDS:
       ORCH_COLLECT_OUTPUTS_START_TO_CLOSE_SECONDS:

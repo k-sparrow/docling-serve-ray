@@ -1,14 +1,17 @@
-"""Starting a conversion -- the one place a workflow's identity is decided."""
+"""Starting a workflow -- the one place a workflow's identity is decided."""
 
 from temporalio.client import Client, WorkflowHandle
 
 from orchestration.models import (
     TASK_QUEUE,
+    ChunkInput,
+    ChunkResult,
     ConvertInput,
     ConvertResult,
+    workflow_id_for_chunk,
     workflow_id_for_convert,
 )
-from orchestration.workflows import ConvertDocumentWorkflow
+from orchestration.workflows import ChunkDocumentWorkflow, ConvertDocumentWorkflow
 
 
 async def start_conversion(
@@ -23,5 +26,20 @@ async def start_conversion(
         ConvertDocumentWorkflow.run,
         inp,
         id=workflow_id_for_convert(inp.bucket, inp.key),
+        task_queue=TASK_QUEUE,
+    )
+
+
+async def start_chunking(
+    client: Client, inp: ChunkInput
+) -> WorkflowHandle[ChunkDocumentWorkflow, ChunkResult]:
+    """Starts ChunkDocumentWorkflow for one document and chunking
+    configuration. Same duplicate rule as start_conversion, per
+    configuration: the same options in flight are rejected, different ones
+    run side by side."""
+    return await client.start_workflow(
+        ChunkDocumentWorkflow.run,
+        inp,
+        id=workflow_id_for_chunk(inp.bucket, inp.key, inp.chunking_options),
         task_queue=TASK_QUEUE,
     )
