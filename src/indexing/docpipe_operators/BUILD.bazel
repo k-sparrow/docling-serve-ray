@@ -1,0 +1,34 @@
+"""Our custom docling-pipelines operators, as an image layer.
+
+//src/indexing:image adds `:operators.pkg` on top of the docling-pipelines
+base. The tar puts each operator module in OPERATORS_DIR, the directory the
+image's DOCPIPE_CUSTOM_OPERATORS points at; docling-pipelines imports every
+module there as a trusted (deployer-installed) operator.
+
+Unlike //src/indexing's targets these aren't `manual`: building the tar needs
+neither Docker nor the network.
+"""
+
+load("@aspect_bazel_lib//lib:tar.bzl", "mtree_mutate", "mtree_spec", "tar")
+load(":defs.bzl", "OPERATORS_DIR")
+
+OPERATORS = ["s3_chunks_reader.py"]
+
+mtree_spec(
+    name = "operators.spec",
+    srcs = OPERATORS,
+)
+
+mtree_mutate(
+    name = "operators.mtree",
+    mtree = ":operators.spec",
+    package_dir = OPERATORS_DIR.lstrip("/"),
+    strip_prefix = package_name(),
+)
+
+tar(
+    name = "operators.pkg",
+    srcs = OPERATORS,
+    mtree = ":operators.mtree",
+    visibility = ["//src/indexing:__pkg__"],
+)

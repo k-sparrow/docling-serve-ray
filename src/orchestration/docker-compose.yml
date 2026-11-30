@@ -43,6 +43,12 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
+    # Also on the shared network for the indexing stack
+    # (src/indexing/docker-compose.yml), whose Prefect and docling-pipelines
+    # databases live here. Not published to the host.
+    networks:
+      - default
+      - docling
 
   temporal-schema:
     # One-shot: creates the two databases and applies every schema version
