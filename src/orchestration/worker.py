@@ -19,7 +19,7 @@ from temporalio.worker import Worker
 from orchestration.activities import DoclingActivities
 from orchestration.config import Settings, get_settings
 from orchestration.models import SUBMIT_TASK_QUEUE, TASK_QUEUE
-from orchestration.workflows import ConvertDocumentWorkflow
+from orchestration.workflows import ChunkDocumentWorkflow, ConvertDocumentWorkflow
 
 # How long in-flight activities get to finish once shutdown starts, before
 # they're cancelled (the SDK's default is to cancel them at once). Every
@@ -32,13 +32,14 @@ GRACEFUL_SHUTDOWN = timedelta(seconds=10)
 def build_workers(
     client: Client, acts: DoclingActivities, settings: Settings
 ) -> tuple[Worker, Worker]:
-    """The process's two workers: the main queue (the workflow, status
+    """The process's two workers: the main queue (both workflows, status
     checks, results, output listing) and the submit queue, whose single
-    activity slot is what serializes submits across every workflow."""
+    activity slot is what serializes submits -- conversions and chunkings
+    alike -- across every workflow."""
     main = Worker(
         client,
         task_queue=TASK_QUEUE,
-        workflows=[ConvertDocumentWorkflow],
+        workflows=[ConvertDocumentWorkflow, ChunkDocumentWorkflow],
         activities=[acts.check_task, acts.fetch_outcome, acts.collect_outputs],
         max_concurrent_activities=settings.max_concurrent_activities,
         graceful_shutdown_timeout=GRACEFUL_SHUTDOWN,
@@ -46,7 +47,7 @@ def build_workers(
     submit = Worker(
         client,
         task_queue=SUBMIT_TASK_QUEUE,
-        activities=[acts.submit_conversion],
+        activities=[acts.submit_conversion, acts.submit_chunking],
         max_concurrent_activities=1,
         graceful_shutdown_timeout=GRACEFUL_SHUTDOWN,
     )

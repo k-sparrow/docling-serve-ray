@@ -63,6 +63,14 @@ pip.parse(
 )
 use_repo(pip, "pip")
 
+# uv for `bazel run //:requirements.update` (the lock rule in the root
+# BUILD.bazel). rules_python registers the uv toolchains but only builds them
+# for a version the root module asks for; this is the uv the lock was last
+# compiled with by hand, so the toolchain reproduces it. The binary is
+# fetched from uv's GitHub release, checked against its dist-manifest.json.
+uv = use_extension("@rules_python//python/uv:uv.bzl", "uv")
+uv.configure(version = "0.11.24")
+
 # py_binary + py_image_layer for Python images, the pattern rules_oci's Python
 # guide points to (aspect-build/bazel-examples/oci_python_image) and Artemis
 # uses: the binary runs from a venv over rules_python's hermetic interpreter
@@ -181,3 +189,71 @@ http_archive(
     strip_prefix = "temporal-test-server_1.40.0_linux_amd64",
     urls = ["https://github.com/temporalio/sdk-java/releases/download/v1.40.0/temporal-test-server_1.40.0_linux_amd64.tar.gz"],
 )
+
+# ------------------ DOCLING-PIPELINES IMAGE ---------------------------------
+# docling-pipelines publishes no image (none on GHCR or Quay; its own compose
+# files all `build:` docker/Dockerfile from a checkout), so //src/indexing
+# builds that Dockerfile with BuildX inside a Bazel action and layers our
+# custom operators on the result with rules_oci. Everything below is pinned:
+# the source by sha256, the Dockerfile's three FROM images by digest (handed
+# to BuildX as build contexts, so FROM no longer floats), and BuildX itself
+# by sha256 inside rules_buildx (its own toolchain; 0.28.0 at 0.4.0).
+# rules_buildx is aspect-build's BuildX ruleset, the one rules_oci's README
+# points to for Dockerfiles. 0.4.0, not 0.3.0: 0.3.0 expands a directory in
+# `srcs` into its files and stages them by basename, flattening any context
+# with subdirectories (ours has frontend/ and src/docpipe/).
+bazel_dep(name = "rules_buildx", version = "0.4.0")
+
+# Only what docker/Dockerfile COPYs, as a smaller build context than the
+# whole repository (tests, docs, examples).
+http_archive(
+    name = "docling_pipelines",
+    build_file_content = """
+filegroup(
+    name = "docker_context",
+    srcs = glob([
+        "frontend/package.json",
+        "frontend/package-lock.json",
+        "frontend/src/**",
+        "frontend/public/**",
+        "frontend/index.html",
+        "frontend/vite.config.ts",
+        "frontend/tsconfig.json",
+        "pyproject.toml",
+        "uv.lock",
+        "src/docpipe/**",
+    ]),
+    visibility = ["//visibility:public"],
+)
+
+exports_files(["docker/Dockerfile"])
+""",
+    sha256 = "1f434ad076a7072e2c6c776c5e80f1914f864829e05a14572e4930d46061c68c",
+    strip_prefix = "docling-pipelines-2.1.0",
+    urls = ["https://github.com/docling-project/docling-pipelines/archive/refs/tags/v2.1.0.tar.gz"],
+)
+
+oci.pull(
+    name = "ubi10_nodejs_22",
+    digest = "sha256:e5d3bf2ee6ff91dde90c63d2fe95e19bb81d679e3703a3d8b5e53429e40ca1e3",
+    image = "registry.access.redhat.com/ubi10/nodejs-22",
+    platforms = ["linux/amd64"],
+    tag = "latest",
+)
+use_repo(oci, "ubi10_nodejs_22", "ubi10_nodejs_22_linux_amd64")
+oci.pull(
+    name = "ubi9_python_312",
+    digest = "sha256:2efa5e6b314025805f2add5ec53922f98872dfa545d5ec330d3e86dd52df63c2",
+    image = "registry.access.redhat.com/ubi9/python-312",
+    platforms = ["linux/amd64"],
+    tag = "latest",
+)
+use_repo(oci, "ubi9_python_312", "ubi9_python_312_linux_amd64")
+oci.pull(
+    name = "ubi9_python_312_minimal",
+    digest = "sha256:3c3413652c3cf6aab00587926949ca8884f06b7d28dbbe69508e29aade34e2fe",
+    image = "registry.access.redhat.com/ubi9/python-312-minimal",
+    platforms = ["linux/amd64"],
+    tag = "latest",
+)
+use_repo(oci, "ubi9_python_312_minimal", "ubi9_python_312_minimal_linux_amd64")

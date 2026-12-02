@@ -6,6 +6,7 @@
 load("@buildifier_prebuilt//:rules.bzl", "buildifier")
 load("@gazelle//:def.bzl", "gazelle", "gazelle_test")
 load("@rules_multirun//:defs.bzl", "multirun")
+load("@rules_python//python/uv:lock.bzl", "lock")
 
 # gazelle:prefix github.com/k-sparrow/docling-serve-ray
 
@@ -17,6 +18,22 @@ exports_files([
     ".ruff.toml",
     ".yamlfmt",
 ])
+
+# bazel run //:requirements.update -- re-locks requirements.in into
+# requirements_lock.txt with uv (rules_python's own uv toolchain, not a host
+# uv), hashes included, for the same Python as the @pip hub. Starts from the
+# existing lock, so only what requirements.in changed moves; pass
+# `bazel run //:requirements.run -- --upgrade` (or --upgrade-package X) to
+# bump pins. The targets are `manual`: locking needs the network and can't
+# be cached.
+lock(
+    name = "requirements",
+    srcs = ["requirements.in"],
+    out = "requirements_lock.txt",
+    python_version = "3.12",
+    # `uvicorn==`, not `uvicorn[standard]==`: same format as uv's own default.
+    strip_extras = True,
+)
 
 # bazel run //:format -- auto-fixes ruff/buildifier/yamlfmt violations in place.
 # bazel test //tools/format:format_test -- same, check-only.
@@ -113,9 +130,9 @@ test_suite(
     # has.
     tags = ["manual"],
     tests = [
-        "//src/patches/docling_serve:test_patch_is_imported",
         "//tests/e2e:test_stack",
         "//tests/integration:test_facade_docling_serve",
+        "//tests/patches/docling_serve/functional:test_patch_is_imported",
         "//tests/temporal:test_temporal_orchestration",
     ],
 )

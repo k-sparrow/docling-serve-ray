@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import quote
 
 from orchestration.config import Settings
+from orchestration.models import CHUNKS_FORMAT, JSON_DOCLING_FORMAT
 
 CALLBACK_TOKEN_HEADER = "X-Callback-Token"
 
@@ -19,6 +20,16 @@ def convert_output_prefix(settings: Settings, bucket: str, key: str) -> str:
     its own 12-char source-hash directory underneath, so outputs must be
     listed recursively, never addressed by a predicted path."""
     return f"{settings.output_prefix}{bucket}/{key}/convert/"
+
+
+def chunk_output_prefix(
+    settings: Settings, bucket: str, key: str, chunking_id: str
+) -> str:
+    """Per-document, per-configuration chunk prefix, next to the document's
+    convert prefix. jobkit's hash directory underneath is derived from the
+    source key, not its content, so re-chunking with the same configuration
+    overwrites the previous .chunks.jsonl rather than adding another."""
+    return f"{settings.output_prefix}{bucket}/{key}/chunk/{chunking_id}/"
 
 
 def _s3_coords(settings: Settings, bucket: str, key_prefix: str) -> dict[str, Any]:
@@ -49,11 +60,12 @@ def callback_specs(settings: Settings, workflow_id: str | None) -> list[dict[str
     ]
 
 
-def build_batch_convert_body(
+def _batch_body(
     settings: Settings,
     *,
-    bucket: str,
-    key: str,
+    source_bucket: str,
+    source_key: str,
+    target_prefix: str,
     options: dict[str, Any],
     callbacks: list[dict[str, Any]],
 ) -> dict[str, Any]:
@@ -62,12 +74,8 @@ def build_batch_convert_body(
     # `a.pdf.bak`). Acceptable for one-workflow-per-object dispatch from a
     # listing; worth knowing if keys can be prefixes of each other.
     return {
-        "sources": [_s3_coords(settings, bucket, key)],
-        "target": _s3_coords(
-            settings,
-            settings.output_bucket,
-            convert_output_prefix(settings, bucket, key),
-        ),
+        "sources": [_s3_coords(settings, source_bucket, source_key)],
+        "target": _s3_coords(settings, settings.output_bucket, target_prefix),
         # "options", not "convert_options": BatchConvertSourcesRequest has no
         # convert_options field, and an unknown key is silently ignored
         # (falling back to to_formats=["md"]) rather than rejected. See the
@@ -75,6 +83,53 @@ def build_batch_convert_body(
         "options": options,
         "callbacks": callbacks,
     }
+
+
+def build_batch_convert_body(
+    settings: Settings,
+    *,
+    bucket: str,
+    key: str,
+    options: dict[str, Any],
+    callbacks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return _batch_body(
+        settings,
+        source_bucket=bucket,
+        source_key=key,
+        target_prefix=convert_output_prefix(settings, bucket, key),
+        options=options,
+        callbacks=callbacks,
+    )
+
+
+def build_batch_chunk_body(
+    settings: Settings,
+    *,
+    bucket: str,
+    key: str,
+    json_key: str,
+    chunking_id: str,
+    chunking_options: dict[str, Any],
+    callbacks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Chunking is the same batch endpoint, fed the converted JSON. Unlike
+    /v1/chunk/*, which take no S3 source and ignore an S3 target, a batch
+    task with to_formats=["chunks"] reads from S3 and writes
+    {stem}.chunks.jsonl to the target -- so no presigned URL, no document
+    bytes in docling's Redis, and nothing to copy out of /v1/result."""
+    return _batch_body(
+        settings,
+        source_bucket=settings.output_bucket,
+        source_key=json_key,
+        target_prefix=chunk_output_prefix(settings, bucket, key, chunking_id),
+        options={
+            "from_formats": [JSON_DOCLING_FORMAT],
+            "to_formats": [CHUNKS_FORMAT],
+            "chunking_options": chunking_options,
+        },
+        callbacks=callbacks,
+    )
 
 
 def tenant_headers(settings: Settings) -> dict[str, str]:

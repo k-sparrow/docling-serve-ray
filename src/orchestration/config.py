@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     # from a worker's next start -- in-flight runs included, since Temporal
     # doesn't compare activity timeouts on replay.
     submit_conversion_start_to_close_seconds: PositiveInt = 120
+    submit_chunking_start_to_close_seconds: PositiveInt = 120
     check_task_start_to_close_seconds: PositiveInt = 120
     fetch_outcome_start_to_close_seconds: PositiveInt = 120
     collect_outputs_start_to_close_seconds: PositiveInt = 300

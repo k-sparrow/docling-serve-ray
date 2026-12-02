@@ -118,7 +118,7 @@ flowchart TB
         relay["callback relay (Go)<br/>:8080, internal only"]
     end
 
-    starter -- "start ConvertDocumentWorkflow<br/>per S3 object" --> temporal
+    starter -- "start Convert / ChunkDocumentWorkflow<br/>per S3 object" --> temporal
     temporal --- pg
     worker -- "poll task queues" --> temporal
     worker -- "convert/source/batch (serial, with callback),<br/>safety status/poll, result" --> docling
@@ -310,7 +310,7 @@ Properties worth knowing:
   gone, say), reported by docling's dispatcher rather than the Ray
   deployment; the workflow fails with docling's message from that callback.
 - **Always emits DoclingDocument JSON**, whatever formats are requested —
-  it's what a chained chunking step re-ingests (`from_formats=["json_docling"]`)
+  it's what `ChunkDocumentWorkflow` re-ingests (`from_formats=["json_docling"]`)
   without re-running the conversion pipeline.
 - **No secrets in workflow history.** S3 credentials, endpoints and the
   callback token come from the worker's `ORCH_*` env; workflow inputs are
@@ -321,6 +321,45 @@ Properties worth knowing:
   read when each activity is scheduled. Temporal doesn't compare activity
   timeouts on replay, so a worker restarted with new values also applies them
   to workflows already in flight; a replay test pins that.
+
+### Chunking: `ChunkDocumentWorkflow`
+
+Chunking is a second docling task over the conversion's DoclingDocument
+JSON, run through the same lifecycle as a conversion (the workflows share it:
+serial submit, callback or safety poll, TaskLost resubmits, the per-document
+verdict):
+
+```bash
+bazel run //src/orchestration:start -- chunk --prefix incoming/ \
+    --chunking-options '{"chunker": "hybrid", "max_tokens": 512}' --wait
+```
+
+- **Same endpoint, different options.** It submits to
+  `/v1/convert/source/batch` with the converted `.json` as an S3 source and
+  `options = {from_formats: ["json_docling"], to_formats: ["chunks"],
+  chunking_options: ...}`. docling loads the JSON with its JSON backend (no
+  layout, OCR or table models: 2 s against a 20 s conversion of the same
+  39-page PDF) and writes `{stem}.chunks.jsonl` -- one JSON object per chunk,
+  with `text` (contextualized with its headings), `raw_text` (with
+  `include_raw_text`), `chunk_index`, `headings`, `page_numbers`, `doc_items`
+  and the original file's `binary_hash` -- to the S3 target. The
+  `/v1/chunk/*` endpoints are no use here: they take no S3 source and ignore
+  an S3 target.
+- **One chunking per document and configuration.** The workflow id is
+  `chunk:{bucket}/{key}:{id}`, with `id` a hash of the chunking options (key
+  order doesn't matter), and the output lands under
+  `temporal/{bucket}/{key}/chunk/{id}/`. Two configurations of one document
+  run side by side; the same one in flight is rejected, and re-run once it's
+  closed overwrites its previous chunks (jobkit's hash directory comes from
+  the source key, not its content).
+- **Exactly one chunks file is the verdict.** A task that chunked nothing
+  fails `ChunkingFailed`; a prefix holding zero or several `.chunks.jsonl`
+  fails `MissingOutputs` rather than hand stale chunks downstream.
+- **`max_tokens` is approximate.** docling's HybridChunker overshoots it a
+  little (`max_tokens=256` gave chunks of up to 266 tokens), so whatever
+  embeds the chunks needs headroom or truncation.
+- **The chunker's tokenizer runs on the Ray worker**, which downloads it from
+  Hugging Face on first use unless it's cached there.
 
 ## Testing
 
@@ -345,18 +384,21 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   CPU-only image variant instead (`DOCLING_COMPOSE_CPU_OVERLAY=1`, see
   `tests/ci/`); locally, against real GPU hardware, it uses the unmodified
   stack.
-- **Functional vs. structural**: each of `src/facade/`, `src/nginx/`, and the
-  Ray patch splits its tests into `tests/functional/` (real test code) and
-  `tests/structural/` (`container_structure_test` YAML configs).
+- **Functional vs. structural**: tests split into `functional/` (real test
+  code) and `structural/` (`container_structure_test` YAML configs).
+  `src/facade/` and `src/nginx/` keep theirs under their own `tests/`; the
+  docling-serve patch's are in the top-level `tests/patches/docling_serve/`,
+  orchestration's in `tests/orchestration/`.
 - **Integration vs. e2e**: `tests/integration/` proves the facade's
   claim-check logic against a genuinely running `docling-serve`, with nginx
   deliberately excluded — that's `tests/e2e/`'s job, which additionally
   proves the routing itself (hitting everything through nginx, the only path
   a real client would use).
-- **Orchestration**: `src/orchestration/tests/functional/` covers activity
-  failure classification (mocked docling-serve), request bodies checked
+- **Orchestration**: its tests live under the top-level `tests/orchestration/`,
+  with the worker image's structure test in `structural/`. `functional/`
+  covers activity failure classification (mocked docling-serve), request bodies checked
   against docling-serve's own request models (`docling-slim`, test-only), and
-  workflow logic in Temporal's time-skipping test server — pinned by sha256
+  both workflows' logic in Temporal's time-skipping test server — pinned by sha256
   in `MODULE.bazel`, never downloaded at test time. The worker process's own
   setup (`worker.build_workers`) runs there too, with the real activities
   against a fake docling-serve: submits stay serial across a burst of
@@ -400,12 +442,24 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   hermetic interpreter from the runfiles. Each runs as the non-root `ubuntu`
   user, who owns the runfiles because the launcher creates the binary's venv
   there on every start. Not distroless: the launcher is a bash script.
+- **docling-pipelines image** (proof of concept, not in `load.all`/`push.all`
+  or CI) — `//src/indexing:image` builds docling-pipelines' own Dockerfile
+  with rules_buildx and layers our custom operators on it with rules_oci. See
+  [build/docling-pipelines.md](build/docling-pipelines.md) for the build tree
+  and what each target does.
 - **Temporal stack** — `docker compose -f src/orchestration/docker-compose.yml up -d`,
   after the main stack (the worker and the relay join its network). Official
   `temporalio/{server,admin-tools,ui}` + `postgres` images pinned by digest;
   schema setup and namespace creation are idempotent one-shots. Host ports
   bind to localhost and are overridable (`TEMPORAL_HOST_PORT`,
   `TEMPORAL_UI_HOST_PORT`) for machines already running another Temporal.
+  `temporal-postgres` also joins the shared network, for the indexing stack.
+- **Indexing stack** (proof of concept) — `docker compose -f src/indexing/docker-compose.yml up -d`,
+  after the main and Temporal stacks: docling-pipelines' API and a Prefect
+  process-pool worker (the image above), Prefect server, TEI and a single-node
+  OpenSearch. A one-shot `pg-init` creates its `prefect` and `docpipe`
+  databases in `temporal-postgres`. See
+  [build/docling-pipelines.md](build/docling-pipelines.md#running-it).
 - **`Containerfile` fallback** — the patched docling-serve also has a plain
   `docker build`-able `src/patches/docling_serve/Containerfile` next to its
   `BUILD.bazel`, for anyone iterating without Bazel set up. The facade, the

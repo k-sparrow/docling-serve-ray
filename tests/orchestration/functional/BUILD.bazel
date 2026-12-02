@@ -11,12 +11,14 @@ py_library(
     name = "conftest",
     testonly = True,
     srcs = [
-        "__init__.py",
         "conftest.py",
         "fakes.py",
     ],
-    imports = ["../../../"],
-    visibility = ["//src/orchestration/tests/functional:__subpackages__"],
+    # This directory on sys.path, so the tests `from fakes import ...`. No
+    # __init__.py (like the other top-level tests/ dirs): a package here
+    # would have to be named `orchestration...` and shadow the real one.
+    imports = ["."],
+    visibility = ["//tests/orchestration/functional:__subpackages__"],
     deps = [
         "//src/orchestration:orchestration_lib",
         "//src/orchestration:worker_lib",
@@ -29,7 +31,6 @@ py_library(
 py_test(
     name = "test_activities",
     srcs = ["test_activities.py"],
-    imports = ["../../../"],
     tags = ["unit"],
     deps = [
         ":conftest",
@@ -41,7 +42,6 @@ py_test(
 py_test(
     name = "test_docling_client",
     srcs = ["test_docling_client.py"],
-    imports = ["../../../"],
     tags = ["unit"],
     deps = [
         ":conftest",
@@ -57,7 +57,6 @@ py_test(
     # by path so the SDK never downloads one at test time (see conftest.py).
     data = ["@temporal_test_server//:temporal-test-server"],
     env = {"TEMPORAL_TEST_SERVER": "$(rootpath @temporal_test_server//:temporal-test-server)"},
-    imports = ["../../../"],
     tags = ["unit"],
     deps = [
         ":conftest",
@@ -70,7 +69,6 @@ py_test(
     srcs = ["test_worker.py"],
     data = ["@temporal_test_server//:temporal-test-server"],
     env = {"TEMPORAL_TEST_SERVER": "$(rootpath @temporal_test_server//:temporal-test-server)"},
-    imports = ["../../../"],
     tags = ["unit"],
     deps = [
         ":conftest",
@@ -83,10 +81,19 @@ py_test(
     srcs = ["test_dispatch.py"],
     data = ["@temporal_test_server//:temporal-test-server"],
     env = {"TEMPORAL_TEST_SERVER": "$(rootpath @temporal_test_server//:temporal-test-server)"},
-    imports = ["../../../"],
     tags = ["unit"],
     deps = [
         ":conftest",
         "//src/orchestration:orchestration_lib",
+    ],
+)
+
+py_test(
+    name = "test_starter",
+    srcs = ["test_starter.py"],
+    tags = ["unit"],
+    deps = [
+        ":conftest",
+        "//src/orchestration:starter_lib",
     ],
 )
