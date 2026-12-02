@@ -442,12 +442,24 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   the runfiles. It runs as the non-root `ubuntu` user, who owns the runfiles
   because the launcher creates the binary's venv there on every start. Not
   distroless: the launcher is a bash script.
+- **docling-pipelines image** (proof of concept, not in `load.all`/`push.all`
+  or CI) — `//src/indexing:image` builds docling-pipelines' own Dockerfile
+  with rules_buildx and layers our custom operators on it with rules_oci. See
+  [build/docling-pipelines.md](build/docling-pipelines.md) for the build tree
+  and what each target does.
 - **Temporal stack** — `docker compose -f src/orchestration/docker-compose.yml up -d`,
   after the main stack (the worker and the relay join its network). Official
   `temporalio/{server,admin-tools,ui}` + `postgres` images pinned by digest;
   schema setup and namespace creation are idempotent one-shots. Host ports
   bind to localhost and are overridable (`TEMPORAL_HOST_PORT`,
   `TEMPORAL_UI_HOST_PORT`) for machines already running another Temporal.
+  `temporal-postgres` also joins the shared network, for the indexing stack.
+- **Indexing stack** (proof of concept) — `docker compose -f src/indexing/docker-compose.yml up -d`,
+  after the main and Temporal stacks: docling-pipelines' API and a Prefect
+  process-pool worker (the image above), Prefect server, TEI and a single-node
+  OpenSearch. A one-shot `pg-init` creates its `prefect` and `docpipe`
+  databases in `temporal-postgres`. See
+  [build/docling-pipelines.md](build/docling-pipelines.md#running-it).
 - **`Containerfile` fallbacks** — the patched docling-serve and the facade
   also have a plain `docker build`-able `Containerfile` next to their own
   `BUILD.bazel` (`src/patches/docling_serve/Containerfile`,

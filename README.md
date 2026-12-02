@@ -87,6 +87,22 @@ bazel run @rules_go//go -- mod tidy   # go.mod/go.sum, plus `bazel mod tidy` for
 bazel run //:gazelle                  # regenerate the go_* BUILD rules
 ```
 
+## Indexing with docling-pipelines (proof of concept)
+
+A third stack indexes the `.chunks.jsonl` files the chunk workflow writes: [docling-pipelines](https://github.com/docling-project/docling-pipelines) v2.1.0 with our `s3_chunks_reader` operator, embedding through its LiteLLM client against any OpenAI-compatible `/v1/embeddings` (here TEI serving `Alibaba-NLP/gte-large-en-v1.5` on the GPU) into OpenSearch. Prefect 3.8.4 records the runs and can farm a flow's batches out to a process work pool. Its databases live in the Temporal stack's Postgres.
+
+```bash
+docker compose up -d                                            # MinIO
+docker compose -f src/orchestration/docker-compose.yml up -d    # Postgres
+bazel run //src/indexing:tarball                                # docling-pipelines image + our operators
+docker compose -f src/indexing/docker-compose.yml up -d
+
+scripts/index_chunks.py --key temporal/<bucket>/<key>/chunk/<id>/<stem>.chunks.jsonl --doc-id <stable id>
+scripts/index_chunks.py --prefix temporal/ --work-pool 10        # batches of 10 documents on docpipe-worker
+```
+
+The script uploads [src/indexing/flows/index_docling_chunks.json](src/indexing/flows/index_docling_chunks.json) once, starts one job run with the files as a per-run override, and judges the run by its per-node chunk counts, since docling-pipelines reports `Completed` even when every chunk failed to index. API on `http://localhost:8090/api/v1/docs`, Prefect UI on `http://localhost:4200`, OpenSearch on `localhost:9200`, TEI on `localhost:11435`; all bound to localhost. The first `up` downloads the 1.7 GB model. See [docs/build/docling-pipelines.md](docs/build/docling-pipelines.md#running-it) for what each service does and the upstream gaps found on the way.
+
 ## Testing
 
 ```bash
@@ -96,7 +112,7 @@ bazel test //:test.docker     # patch-import check + testcontainers-driven integ
 
 The Docker-dependent suite is tagged `manual` on purpose (mirrors Artemis's own "never run per-PR, nightly or pre-deploy" principle) — it's excluded from `bazel test //...` and only runs when named explicitly, or on a nightly CI schedule. Since GitHub-hosted CI runners have no GPU, CI runs it against a CPU-only variant instead (`DOCLING_COMPOSE_CPU_OVERLAY=1`, see `tests/ci/`) — locally, against real GPU hardware, it uses the real stack unmodified.
 
-Tests are split into `functional/` (real test code) and `structural/` (`container_structure_test` configs). `src/facade/` and `src/nginx/` keep theirs under their own `tests/`; orchestration and the docling-serve patch keep theirs under the top-level `tests/orchestration/` and `tests/patches/docling_serve/`.
+Tests are split into `functional/` (real test code) and `structural/` (`container_structure_test` configs). `src/facade/` and `src/nginx/` keep theirs under their own `tests/`; orchestration, the docling-serve patch and the docling-pipelines image keep theirs under the top-level `tests/orchestration/`, `tests/patches/docling_serve/` and `tests/indexing/`.
 
 ### Formatting and linting
 

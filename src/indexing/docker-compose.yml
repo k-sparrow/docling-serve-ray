@@ -1,0 +1,307 @@
+# Indexing stack (proof of concept): docling-pipelines, with our custom
+# operators, indexing the .chunks.jsonl files the Temporal chunk workflow
+# writes to MinIO. A third, independent stack next to the main one and the
+# Temporal one:
+#
+#   s3_chunks_reader (MinIO) -> embeddings (LiteLLM -> TEI) -> vectordb (OpenSearch)
+#
+# The embeddings node reaches its model through docling-pipelines' LiteLLM
+# client and an OpenAI-compatible /v1/embeddings endpoint. Here that endpoint
+# is the `tei` service; pointing a flow's `api_base` at any other
+# OpenAI-compatible server (vLLM, a hosted API) needs no change to this file.
+#
+# Bring-up order -- this stack reaches into both of the others:
+#
+#   docker compose up -d                                        # main stack (MinIO)
+#   docker compose -f src/orchestration/docker-compose.yml up -d   # owns Postgres
+#   bazel run //src/indexing:tarball                            # the docpipe image
+#   docker compose -f src/indexing/docker-compose.yml up -d
+#
+# Postgres: Prefect's database and docling-pipelines' job stats and incremental
+# metadata live in the Temporal stack's `temporal-postgres`, which joins the
+# shared `docling` network for that. `pg-init` creates their roles and
+# databases there.
+#
+# Not included: docling-pipelines' BFF (its UI backend, a separate Node image).
+# The REST API under /api/v1 works without it; /api/* UI routes return 404.
+# Host prerequisite for OpenSearch: vm.max_map_count >= 262144.
+name: docling-indexing
+
+# Development defaults; override outside local development.
+x-docpipe-db-password: &docpipe-db-password ${DOCPIPE_DB_PASSWORD:-docpipe}
+x-prefect-db-password: &prefect-db-password ${PREFECT_DB_PASSWORD:-prefect}
+
+x-docpipe-env: &docpipe-env
+  # Prefect: flow runs are recorded on prefect-server. A flow still runs inside
+  # the API process unless its global_config picks the work-pool strategy
+  # (see flows/), which hands its batches to docpipe-worker.
+  PREFECT_MODE: server
+  PREFECT_API_URL: http://prefect-server:4200/api
+  # The image's default Prefect home (/opt/app-root/src/.prefect) isn't
+  # writable by its uid 1000.
+  PREFECT_HOME: /tmp/prefect
+  DOCPIPE_CONFIG_PATH: /etc/docpipe/config.yaml
+  DOCPIPE_DATA_PATH: /data
+  FLOW_REPOSITORY_BASE_DIR: /data/flows
+  PROJECT_REPOSITORY_BASE_DIR: /data/projects
+  HF_HOME: /data/models/huggingface
+  # Read by docling-pipelines' Postgres stores when the config file has no
+  # connection settings (it only names the schemas).
+  DOCPIPE_POSTGRES_HOST: temporal-postgres
+  DOCPIPE_POSTGRES_PORT: "5432"
+  DOCPIPE_POSTGRES_DB: docpipe
+  DOCPIPE_POSTGRES_USER: docpipe
+  DOCPIPE_POSTGRES_PASSWORD: *docpipe-db-password
+  # s3_chunks_reader falls back to boto3's default chain when a flow carries no
+  # credentials, so flows don't have to.
+  AWS_ACCESS_KEY_ID: minioadmin
+  AWS_SECRET_ACCESS_KEY: minioadmin123
+  AWS_ENDPOINT_URL: http://minio:9000
+  AWS_REGION: us-east-1
+  # LiteLLM's OpenAI client won't start without a key; TEI ignores it.
+  OPENAI_API_KEY: unused
+  OPENSEARCH_HOST: opensearch
+  OPENSEARCH_PORT: "9200"
+
+services:
+  pg-init:
+    # One-shot: creates the prefect and docpipe roles and databases in the
+    # Temporal stack's Postgres, each database owned by its own role. Safe to
+    # re-run on every `up`. A separate container because the postgres image's
+    # init scripts only run on a fresh volume, and that one already exists.
+    # No depends_on: temporal-postgres is in another Compose project, so this
+    # waits for it instead.
+    image: docker.io/library/postgres:16-alpine@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36
+    environment:
+      PGHOST: temporal-postgres
+      PGUSER: temporal
+      PGPASSWORD: temporal
+      PGDATABASE: postgres
+      PREFECT_DB_PASSWORD: *prefect-db-password
+      DOCPIPE_DB_PASSWORD: *docpipe-db-password
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        n=0
+        until pg_isready -q; do
+          n=$$((n + 1))
+          [ "$$n" -lt 60 ] || { echo "temporal-postgres unreachable; is the Temporal stack up?"; exit 1; }
+          sleep 1
+        done
+        for spec in "prefect:$$PREFECT_DB_PASSWORD" "docpipe:$$DOCPIPE_DB_PASSWORD"; do
+          name=$${spec%%:*}
+          psql -v ON_ERROR_STOP=1 -v name="$$name" -v pw="$${spec#*:}" <<'SQL'
+        SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'name', :'pw')
+          WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'name')\gexec
+        SELECT format('CREATE DATABASE %I OWNER %I', :'name', :'name')
+          WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'name')\gexec
+        SQL
+        done
+        echo "pg-init complete"
+    networks:
+      - docling
+
+  prefect-server:
+    # The same Prefect release docling-pipelines v2.1.0 pins (uv.lock), so
+    # server and clients agree.
+    image: docker.io/prefecthq/prefect:3.8.4-python3.12@sha256:6c0dc14195cae814eddeb66104a8333810a0a9886a5d7f0c45443136f167b3e0
+    depends_on:
+      pg-init:
+        condition: service_completed_successfully
+    command: ["prefect", "server", "start", "--host", "0.0.0.0"]
+    environment:
+      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://prefect:${PREFECT_DB_PASSWORD:-prefect}@temporal-postgres:5432/prefect
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+      # What the browser calls, through the published port below.
+      PREFECT_UI_API_URL: http://localhost:${PREFECT_HOST_PORT:-4200}/api
+    ports:
+      - "127.0.0.1:${PREFECT_HOST_PORT:-4200}:4200"
+    healthcheck:
+      # No curl in this image.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4200/api/health')"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 30
+    networks:
+      - default
+      - docling
+
+  docpipe-api:
+    # Built via `bazel run //src/indexing:tarball`: docling-pipelines v2.1.0
+    # plus our operators (s3_chunks_reader).
+    image: docling-serve-ray-docpipe:latest
+    depends_on:
+      prefect-server:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      tei:
+        condition: service_healthy
+    environment:
+      <<: *docpipe-env
+    configs:
+      - source: docpipe-config
+        target: /etc/docpipe/config.yaml
+      - source: opensearch-docling-chunks
+        target: /etc/docpipe/opensearch/docling_chunks.v1.json
+    volumes:
+      - docpipe-data:/data
+    ports:
+      # 8080 is taken by the Temporal UI.
+      - "127.0.0.1:${DOCPIPE_HOST_PORT:-8090}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 30
+    networks:
+      - default
+      - docling
+
+  docpipe-worker:
+    # Same image. Polls the docpipe-pool work pool and runs each batch flow run
+    # as a subprocess -- a process pool, so no docker.sock and no root
+    # (upstream's distributed compose mounts the socket for a Docker pool).
+    # Shares /data with the API: work-pool flows use local batch storage there.
+    image: docling-serve-ray-docpipe:latest
+    depends_on:
+      prefect-server:
+        condition: service_healthy
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        prefect work-pool inspect docpipe-pool >/dev/null 2>&1 \
+          || prefect work-pool create docpipe-pool --type process
+        exec prefect worker start --pool docpipe-pool --limit ${DOCPIPE_WORKER_LIMIT:-4}
+    environment:
+      <<: *docpipe-env
+    configs:
+      - source: docpipe-config
+        target: /etc/docpipe/config.yaml
+      - source: opensearch-docling-chunks
+        target: /etc/docpipe/opensearch/docling_chunks.v1.json
+    volumes:
+      - docpipe-data:/data
+    networks:
+      - default
+      - docling
+
+  tei:
+    # Hugging Face text-embeddings-inference, the 86- (Ampere, compute 8.6)
+    # build for the RTX 3090 Ti; same model and pooling as Artemis. Shares the
+    # GPU with the main stack's ray-worker. Serves the OpenAI-compatible
+    # /v1/embeddings the flows' LiteLLM embeddings node calls (1024 dims).
+    image: ghcr.io/huggingface/text-embeddings-inference:86-1.10@sha256:9468cb818b57df1295c73af859ea46fbcce7c6b0e7bca1a1f710b91cabac6739
+    command: ["--model-id", "Alibaba-NLP/gte-large-en-v1.5", "--pooling", "mean", "--auto-truncate"]
+    volumes:
+      # The model cache (TEI's default HUGGINGFACE_HUB_CACHE).
+      - tei-models:/data
+    ports:
+      - "127.0.0.1:${TEI_HOST_PORT:-11435}:80"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:80/health"]
+      interval: 5s
+      timeout: 5s
+      # The first start downloads the model.
+      start_period: 300s
+      retries: 60
+
+  opensearch:
+    # Single node, internal only, security plugin off (no TLS, no auth).
+    image: docker.io/opensearchproject/opensearch:3.8.0@sha256:fafe3fc3587088674669235575aa166228c48bdb940294a8cdbbc1da75236a40
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    ports:
+      - "127.0.0.1:${OPENSEARCH_HOST_PORT:-9200}:9200"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=1s"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 30
+
+networks:
+  docling:
+    # The main stack's default network (MinIO, and temporal-postgres joins it
+    # too). See src/orchestration/docker-compose.yml.
+    external: true
+    name: ${DOCLING_NETWORK:-docling-serve-ray_default}
+
+volumes:
+  docpipe-data:
+  tei-models:
+  opensearch-data:
+
+configs:
+  opensearch-docling-chunks:
+    # The OpenSearch index template flows/index_docling_chunks.json names in
+    # schema_template_path (it re-types s3_chunks_reader's list fields).
+    # Mounted into the API and the worker: either may run the vectordb node.
+    file: ./flows/opensearch_docling_chunks.v1.json
+  docpipe-config:
+    # docling-pipelines' config file (DOCPIPE_CONFIG_PATH). Job stats and
+    # incremental metadata go to Postgres, so the API and the worker see the
+    # same runs; the connection comes from DOCPIPE_POSTGRES_* above. Run
+    # reports and flow snapshots have no Postgres backend in v2.1.0, so they
+    # stay on the shared /data volume, as do the flow and document-set
+    # repositories.
+    content: |
+      assets_management:
+        flow_repository:
+          type: local
+          config: {base_dir: /data/flows}
+        documentset_repository:
+          type: duckdb
+          config: {database_path: /data/duckdb/document_sets.duckdb}
+        documentlibrary_repository:
+          type: duckdb
+          config: {database_path: /data/duckdb/document_sets.duckdb}
+      projects_management:
+        project_repository:
+          type: local
+          config: {base_dir: /data/projects}
+      # Job stats always land in schema docpipe_oss (their Alembic migrations'
+      # default); a schema set here is ignored.
+      job_management:
+        framework: {type: default, config: {}}
+        storage:
+          type: postgresql
+      # Must be `public`: v2.1.0's Postgres incremental store creates its table
+      # in the configured schema but queries it unqualified, through the
+      # search_path, so any other schema fails every forced or incremental
+      # run with 'relation "inc_update_metadata" does not exist'.
+      incremental_metadata:
+        storage:
+          type: postgresql
+          config:
+            postgres: {schema: public}
+      job_run_report:
+        storage:
+          type: filesystem
+          config: {base_dir: /data}
+      flow_definition_snapshot:
+        storage:
+          type: filesystem
+          config: {base_dir: /data, lock_timeout: 30.0}
+      secrets:
+        vault: {enabled: false}

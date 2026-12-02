@@ -1,0 +1,93 @@
+{
+  "flow_name": "index-docling-chunks",
+  "description": "docling-serve .chunks.jsonl in MinIO -> gte-large-en-v1.5 embeddings (LiteLLM -> TEI) -> OpenSearch. Pass the files per job run: configuration.read_chunks.keys, or .prefix.",
+  "global_config": {
+    "storage": "in-memory",
+    "execute_type": "local",
+    "force_ingest": true
+  },
+  "flow": [
+    {
+      "type": "s3_chunks_reader",
+      "name": "read_chunks",
+      "config": {
+        "bucket": "docling-output",
+        "endpoint_url": "http://minio:9000",
+        "region": "us-east-1"
+      }
+    },
+    {
+      "type": "embeddings",
+      "name": "embed",
+      "config": {
+        "provider": "litellm",
+        "embeddings_column": "embeddings",
+        "provider_config": {
+          "model_id": "openai/Alibaba-NLP/gte-large-en-v1.5",
+          "api_base": "http://tei:80/v1",
+          "api_key": "unused"
+        }
+      },
+      "depends_on": [
+        "read_chunks"
+      ]
+    },
+    {
+      "type": "vectordb",
+      "name": "index",
+      "config": {
+        "provider": "opensearch",
+        "doc_id_column": "doc_id_hash",
+        "provider_config": {
+          "index_name": "docling-chunks",
+          "schema_template_path": "/etc/docpipe/opensearch/docling_chunks.v1.json",
+          "host": "opensearch",
+          "port": 9200,
+          "use_ssl": false,
+          "verify_certs": false,
+          "batch_size": 100,
+          "engine": "faiss",
+          "algorithm": "hnsw",
+          "space_type": "l2"
+        },
+        "feature_mappings": [
+          {
+            "feature_name": "doc_id_hash",
+            "mapped_column_name": "pk"
+          },
+          {
+            "feature_name": "id",
+            "mapped_column_name": "document_id"
+          },
+          {
+            "feature_name": "name",
+            "mapped_column_name": "document_name"
+          },
+          {
+            "feature_name": "content",
+            "mapped_column_name": "text"
+          },
+          {
+            "feature_name": "embeddings",
+            "mapped_column_name": "vector_embeddings"
+          },
+          {
+            "feature_name": "headings",
+            "mapped_column_name": "headings"
+          },
+          {
+            "feature_name": "page_numbers",
+            "mapped_column_name": "page_numbers"
+          },
+          {
+            "feature_name": "chunk_sequence_number",
+            "mapped_column_name": "chunk_sequence_number"
+          }
+        ]
+      },
+      "depends_on": [
+        "embed"
+      ]
+    }
+  ]
+}

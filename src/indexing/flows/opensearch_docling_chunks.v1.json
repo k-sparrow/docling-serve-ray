@@ -1,0 +1,40 @@
+{
+  "schema_name": "docling_chunks",
+  "schema_version": 1,
+  "_comment": "docling-pipelines' default OpenSearch template (default_schema.v1.json, v2.1.0) plus indexing_rules for s3_chunks_reader's list fields. The operator declares them json, which is right for Milvus, but the default maps json to an object field, and OpenSearch rejects a list of strings or ints there (mapper_parsing_exception on every chunk). text and long fields take lists natively. Replicas 0: the stack runs one node.",
+  "settings": {
+    "index": {
+      "knn": true,
+      "knn.algo_param.ef_search": 100,
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    }
+  },
+  "field_types": {
+    "vector": {
+      "type": "knn_vector",
+      "method": {
+        "name": "__ALGORITHM__",
+        "space_type": "__SPACE_TYPE__",
+        "engine": "__ENGINE__",
+        "parameters": "__ENGINE_PARAMETERS__"
+      }
+    },
+    "vector_sparse": {"type": "rank_features"},
+    "string": {
+      "type": "text",
+      "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}
+    },
+    "int64": {"type": "long"},
+    "float": {"type": "float"},
+    "boolean": {"type": "boolean"},
+    "object": {"type": "object", "enabled": true},
+    "json": {"type": "object", "enabled": true},
+    "nested": {"type": "object", "enabled": true}
+  },
+  "indexing_rules": {
+    "headings": {"field_type": "string"},
+    "captions": {"field_type": "string"},
+    "page_numbers": {"field_type": "int64"}
+  }
+}
