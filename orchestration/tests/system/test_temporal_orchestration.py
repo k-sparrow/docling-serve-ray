@@ -58,7 +58,11 @@ from orchestration.workflows import ChunkDocumentWorkflow, ConvertDocumentWorkfl
 pytestmark = pytest.mark.integration
 
 _FIXTURE = (
-    Path(__file__).resolve().parents[1] / "integration" / "fixtures" / "sample.pdf"
+    Path(__file__).resolve().parents[3]
+    / "tools"
+    / "testing"
+    / "fixtures"
+    / "sample.pdf"
 )
 # Far beyond any conversion in these tests (min 0.8h after jitter): a
 # workflow that still finishes promptly was woken by its callback.

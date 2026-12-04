@@ -19,8 +19,8 @@ import pytest
 
 pytestmark = pytest.mark.integration
 
-# CI loads only the CPU-patched variant (see tests/ci/docker-compose.cpu.yml
-# and //src/patches/docling_serve:tarball.cpu) since GitHub-hosted runners
+# CI loads only the CPU-patched variant (see parsing/docker-compose.cpu.yml
+# and //parsing/patches/docling_serve:tarball.cpu) since GitHub-hosted runners
 # have no GPU -- the GPU tag is never `docker load`-ed there and isn't pushed
 # to a registry, so pulling it fails outright. Same opt-in env var the
 # compose-based integration/e2e conftest.py fixtures key off of.

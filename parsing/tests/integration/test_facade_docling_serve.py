@@ -1,6 +1,6 @@
 """Integration: the facade container against a real docling-serve backend.
 
-nginx is out of scope here on purpose (see tests/e2e/ for the full-stack,
+nginx is out of scope here on purpose (see parsing/tests/e2e/ for the full-stack,
 nginx-included layer) -- this proves the facade's own claim-check logic
 (upload to real S3, submit to a real docling-serve, reassemble from real S3
 output) against real infrastructure, not that routing to it is correct.
@@ -13,7 +13,13 @@ import pytest
 
 pytestmark = pytest.mark.integration
 
-_SAMPLE_PDF = Path(__file__).resolve().parent / "fixtures" / "sample.pdf"
+_SAMPLE_PDF = (
+    Path(__file__).resolve().parents[3]
+    / "tools"
+    / "testing"
+    / "fixtures"
+    / "sample.pdf"
+)
 
 
 def _sample_pdf_bytes() -> bytes:

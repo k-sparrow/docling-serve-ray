@@ -7,11 +7,14 @@ load("@pip//:requirements.bzl", "requirement")
 load("@rules_python//python:defs.bzl", "py_library")
 load("//tools/testing:pytest.bzl", py_test = "pytest_test")
 
+# Also read by //parsing:patched_image_test.
+exports_files(["docker-compose.override.yml"])
+
 py_library(
     name = "conftest",
     testonly = True,
     srcs = ["conftest.py"],
-    visibility = ["//tests/integration:__subpackages__"],
+    visibility = ["//parsing/tests/integration:__subpackages__"],
     deps = [
         requirement("boto3"),
         requirement("httpx"),
@@ -26,15 +29,15 @@ py_test(
     srcs = ["test_facade_docling_serve.py"],
     data = [
         "docker-compose.override.yml",
-        "//:docker-compose.yml",
-        "//tests/ci:docker-compose.cpu.yml",
-        "//tests/integration/fixtures:sample.pdf",
+        "//parsing:docker-compose.cpu.yml",
+        "//parsing:docker-compose.yml",
+        "//tools/testing/fixtures:sample.pdf",
     ],
     # Shells out to the real `docker compose` against real host file paths
     # (the compose files, the fixture PDF) and needs the Docker socket --
     # both incompatible with Bazel's sandbox. Spins up real containers, so
     # not run as part of a plain `bazel test //...` sweep either.
-    # `exclusive`: this and //tests/e2e:test_stack both publish MinIO on a
+    # `exclusive`: this and //parsing/tests/e2e:test_stack both publish MinIO on a
     # fixed host port (9000) from the same base docker-compose.yml -- even
     # with isolated Compose project names (COMPOSE_PROJECT_NAME, set in
     # conftest.py), running them concurrently collides on that host port.

@@ -19,10 +19,10 @@ package(default_visibility = ["//:__subpackages__"])
 go_library(
     name = "callback_relay_lib",
     srcs = ["main.go"],
-    importpath = "github.com/k-sparrow/docling-serve-ray/src/callback_relay",
+    importpath = "github.com/k-sparrow/docling-serve-ray/orchestration/callback_relay",
     visibility = ["//visibility:private"],
     deps = [
-        "//src/callback_relay/relay",
+        "//orchestration/callback_relay/relay",
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//log",
     ],
@@ -36,7 +36,7 @@ go_binary(
 )
 
 # The go_binary as an image layer, at /callback_relay rather than its Bazel
-# output path (src/callback_relay/callback_relay_/callback_relay).
+# output path (orchestration/callback_relay/callback_relay_/callback_relay).
 tar(
     name = "app_layer",
     srcs = [":callback_relay"],
@@ -75,11 +75,11 @@ platform_transition_filegroup(
 
 container_structure_test(
     name = "structure_test",
-    configs = ["//src/callback_relay/tests/structural:structure_test.yaml"],
+    configs = ["//orchestration/callback_relay/tests/structural:structure_test.yaml"],
     image = ":transitioned_image",
 )
 
-# bazel run //src/callback_relay:tarball
+# bazel run //orchestration/callback_relay:tarball
 # loads the relay image into the local Docker daemon as:
 #   docling-serve-ray-callback-relay:bazel
 #   docling-serve-ray-callback-relay:latest
@@ -92,7 +92,7 @@ oci_load(
     ],
 )
 
-# bazel run //src/callback_relay:push
+# bazel run //orchestration/callback_relay:push
 # Pushes to GHCR -- run in CI only (see .github/workflows/ci.yml's
 # push-images job), after tests pass, on push to main.
 oci_push(

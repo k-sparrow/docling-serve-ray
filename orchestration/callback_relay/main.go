@@ -27,7 +27,7 @@ import (
 	"go.temporal.io/sdk/client"
 	tlog "go.temporal.io/sdk/log"
 
-	"github.com/k-sparrow/docling-serve-ray/src/callback_relay/relay"
+	"github.com/k-sparrow/docling-serve-ray/orchestration/callback_relay/relay"
 )
 
 const shutdownGrace = 15 * time.Second

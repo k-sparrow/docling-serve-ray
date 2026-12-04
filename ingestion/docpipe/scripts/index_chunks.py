@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Index docling .chunks.jsonl files from MinIO through the indexing stack.
 
-Drives docling-pipelines' REST API (src/indexing/docker-compose.yml) the way a
+Drives docling-pipelines' REST API (ingestion/docpipe/docker-compose.yml) the way a
 Temporal activity would: upload the flow once, then one job run per batch of
 files, passing the files as a per-run override of the `read_chunks` node, and
 poll the run to a terminal status. Prints the run's per-node stats and the
 OpenSearch index's document count afterwards.
 
-    scripts/index_chunks.py --key temporal/.../usc04.chunks.jsonl --doc-id usc04
-    scripts/index_chunks.py --prefix temporal/docling-input/
-    scripts/index_chunks.py --flow-id <id> --key ...     # reuse an uploaded flow
+    ingestion/docpipe/scripts/index_chunks.py --key temporal/.../usc04.chunks.jsonl --doc-id usc04
+    ingestion/docpipe/scripts/index_chunks.py --prefix temporal/docling-input/
+    ingestion/docpipe/scripts/index_chunks.py --flow-id <id> --key ...     # reuse an uploaded flow
 
 Standard library only; no venv needed.
 """
@@ -24,9 +24,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-FLOW = (
-    Path(__file__).resolve().parents[1] / "src/indexing/flows/index_docling_chunks.json"
-)
+FLOW = Path(__file__).resolve().parents[1] / "flows" / "index_docling_chunks.json"
 TERMINAL = {
     "Canceled",
     "Failed",

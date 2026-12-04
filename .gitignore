@@ -4,3 +4,6 @@
 bazel-*
 __pycache__/
 .pytest_cache/
+
+# Upstream issue drafts: kept locally, not part of this repo.
+/upstream-issue-draft*.md

@@ -6,7 +6,7 @@ rules_python's hermetic interpreter and the pinned @pip wheels -- split by
 py_image_layer into interpreter, site-packages and app layers, onto plain
 Ubuntu. The image has no Python besides the one in the runfiles. The starter
 CLI is a second py_binary run on the host (`bazel run
-//src/orchestration:start -- convert --prefix ...`), not baked into the
+//orchestration:start -- convert --prefix ...`), not baked into the
 image. Bazel is the only build: there is no Containerfile.
 """
 
@@ -17,7 +17,7 @@ load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 
 package(default_visibility = ["//:__subpackages__"])
 
-# Used as test data by //tests/temporal.
+# Used as test data by //orchestration/tests/system.
 exports_files(["docker-compose.yml"])
 
 py_library(
@@ -91,7 +91,7 @@ py_image_layer(
 oci_image(
     name = "image",
     base = "@ubuntu",
-    entrypoint = ["/src/orchestration/worker"],
+    entrypoint = ["/orchestration/worker"],
     tars = [":layers"],
     user = "ubuntu",
 )
@@ -102,7 +102,7 @@ platform_transition_filegroup(
     target_platform = "//tools/platforms:linux_x86_64",
 )
 
-# bazel run //src/orchestration:tarball
+# bazel run //orchestration:tarball
 # loads the worker image into the local Docker daemon as:
 #   docling-serve-ray-orchestration:bazel
 #   docling-serve-ray-orchestration:latest
@@ -115,7 +115,7 @@ oci_load(
     ],
 )
 
-# bazel run //src/orchestration:push
+# bazel run //orchestration:push
 # Pushes to GHCR -- run in CI only (see .github/workflows/ci.yml's
 # push-images job), after tests pass, on push to main.
 oci_push(

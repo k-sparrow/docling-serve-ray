@@ -31,7 +31,7 @@ Findings this script established against v1.36.0 / jobkit 3.8.1:
     as a canary for when that changes upstream.
 
 Usage:
-    python scripts/chunk_chain_spike.py <json-key-in-docling-output> [--expect-blocked]
+    python orchestration/scripts/chunk_chain_spike.py <json-key-in-docling-output> [--expect-blocked]
 """
 
 import io

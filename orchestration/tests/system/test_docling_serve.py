@@ -22,7 +22,11 @@ from orchestration.docling_client import build_batch_convert_body
 pytestmark = pytest.mark.integration
 
 _FIXTURE = (
-    Path(__file__).resolve().parents[1] / "integration" / "fixtures" / "sample.pdf"
+    Path(__file__).resolve().parents[3]
+    / "tools"
+    / "testing"
+    / "fixtures"
+    / "sample.pdf"
 )
 # MAX_QUEUED_TASKS + MAX_CONCURRENT_TASKS in docker-compose.yml: the most
 # tasks docling holds at once.

@@ -1,7 +1,7 @@
 """CLI: dispatch documents already stored in S3 to the workflows.
 
-    bazel run //src/orchestration:start -- convert --prefix incoming/ [--wait]
-    bazel run //src/orchestration:start -- chunk --prefix incoming/ \\
+    bazel run //orchestration:start -- convert --prefix incoming/ [--wait]
+    bazel run //orchestration:start -- chunk --prefix incoming/ \\
         [--chunking-options '{"chunker": "hybrid", "max_tokens": 512}'] [--wait]
 
 Both start one workflow per object under the prefix. `chunk` chunks each

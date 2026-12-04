@@ -8,7 +8,7 @@ Both run the same task lifecycle (_DoclingTask):
     submit (serial queue) -> sleep until docling calls back -> verdict
 
 docling-serve reports completion by HTTP callback, which the callback relay
-(src/callback_relay) turns into a task_completed signal. Waiting holds no
+(orchestration/callback_relay) turns into a task_completed signal. Waiting holds no
 worker slot: the workflow sleeps on a durable timer in the Temporal server,
 and either the signal or the timer wakes it. Callback delivery is best-effort
 (3 attempts over ~3s, then dropped), so whenever the timer expires without a

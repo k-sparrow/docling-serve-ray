@@ -13,9 +13,9 @@
 # Bring-up order -- this stack reaches into both of the others:
 #
 #   docker compose up -d                                        # main stack (MinIO)
-#   docker compose -f src/orchestration/docker-compose.yml up -d   # owns Postgres
-#   bazel run //src/indexing:tarball                            # the docpipe image
-#   docker compose -f src/indexing/docker-compose.yml up -d
+#   docker compose -f orchestration/docker-compose.yml up -d   # owns Postgres
+#   bazel run //ingestion/docpipe:tarball                      # the docpipe image
+#   docker compose -f ingestion/docpipe/docker-compose.yml up -d
 #
 # Postgres: Prefect's database and docling-pipelines' job stats and incremental
 # metadata live in the Temporal stack's `temporal-postgres`, which joins the
@@ -129,7 +129,7 @@ services:
       - docling
 
   docpipe-api:
-    # Built via `bazel run //src/indexing:tarball`: docling-pipelines v2.1.0
+    # Built via `bazel run //ingestion/docpipe:tarball`: docling-pipelines v2.1.0
     # plus our operators (s3_chunks_reader).
     image: docling-serve-ray-docpipe:latest
     depends_on:
@@ -243,7 +243,7 @@ services:
 networks:
   docling:
     # The main stack's default network (MinIO, and temporal-postgres joins it
-    # too). See src/orchestration/docker-compose.yml.
+    # too). See orchestration/docker-compose.yml.
     external: true
     name: ${DOCLING_NETWORK:-docling-serve-ray_default}
 

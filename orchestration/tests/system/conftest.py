@@ -1,6 +1,6 @@
 """Two real compose stacks, wired the way they're deployed: the main stack's
 conversion backend (MinIO, Redis, Ray, docling-serve -- no facade/nginx, the
-orchestration path doesn't use them) plus src/orchestration's Temporal stack,
+orchestration path doesn't use them) plus orchestration's Temporal stack,
 whose worker and callback relay join the main stack's network by name.
 
 Driven with plain `docker compose -p <project>` rather than testcontainers'
@@ -9,8 +9,8 @@ COMPOSE_PROJECT_NAME env var (the only knob DockerCompose offers) would
 override the Temporal file's own `name:` too and merge both into one project.
 
 GitHub-hosted CI runners have no GPU: DOCLING_COMPOSE_CPU_OVERLAY layers
-tests/ci/docker-compose.cpu.yml on the main stack, as for tests/integration.
-tests/temporal/docker-compose.override.yml publishes docling-serve and Redis
+parsing/docker-compose.cpu.yml on the main stack, as for parsing/tests/integration.
+orchestration/tests/system/docker-compose.override.yml publishes docling-serve and Redis
 on ephemeral host ports, for the tests that drive docling directly or make it
 lose a task.
 """
@@ -29,7 +29,7 @@ import pytest_asyncio
 from temporalio.api.workflowservice.v1 import DescribeNamespaceRequest
 from temporalio.client import Client
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 _MAIN_PROJECT = "docling-serve-ray-temporal-it"
 _TEMPORAL_PROJECT = "docling-temporal-it"
 _BACKEND_SERVICES = [
@@ -79,11 +79,11 @@ def _wait_healthy(container: str, *, timeout: float) -> None:
 
 @pytest.fixture(scope="session")
 def stacks():
-    main_files = ["docker-compose.yml"]
+    main_files = ["parsing/docker-compose.yml"]
     if os.environ.get("DOCLING_COMPOSE_CPU_OVERLAY"):
-        main_files.append("tests/ci/docker-compose.cpu.yml")
-    main_files.append("tests/temporal/docker-compose.override.yml")
-    temporal_files = ["src/orchestration/docker-compose.yml"]
+        main_files.append("parsing/docker-compose.cpu.yml")
+    main_files.append("orchestration/tests/system/docker-compose.override.yml")
+    temporal_files = ["orchestration/docker-compose.yml"]
     temporal_port = _free_port()
     temporal_env = {
         "DOCLING_NETWORK": f"{_MAIN_PROJECT}_default",

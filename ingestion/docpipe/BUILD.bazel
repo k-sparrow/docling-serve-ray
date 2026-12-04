@@ -6,8 +6,8 @@ action, then layers our operators onto the result with a plain rules_oci
 `oci_image` -- the same oci_image / oci_load / oci_push shape as the other
 images here, on a base Bazel built instead of one it pulled.
 
-    bazel build //src/indexing:image     # OCI layout
-    bazel run //src/indexing:tarball     # docker load as docling-serve-ray-docpipe
+    bazel build //ingestion/docpipe:image     # OCI layout
+    bazel run //ingestion/docpipe:tarball     # docker load as docling-serve-ray-docpipe
 
 Every target is `manual`: the BuildX step needs the host's Docker daemon and
 the network (npm ci, uv pip install), and takes minutes, so a plain
@@ -16,9 +16,12 @@ the network (npm ci, uv pip install), and takes minutes, so a plain
 
 load("@rules_buildx//buildx:defs.bzl", "buildx_build", "buildx_context_local", "buildx_context_oci_layout")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
-load("//src/indexing/docpipe_operators:defs.bzl", "OPERATORS_DIR")
+load("//ingestion/docpipe/docpipe_operators:defs.bzl", "OPERATORS_DIR")
 
 package(default_visibility = ["//:__subpackages__"])
+
+# Read by //parsing:patched_image_test, which scans every compose file.
+exports_files(["docker-compose.yml"])
 
 # The Dockerfile's COPY sources, staged at their paths in the docling-pipelines
 # repository (frontend/..., src/docpipe/..., pyproject.toml, uv.lock).
@@ -81,7 +84,7 @@ oci_image(
         "DOCPIPE_ENABLE_CUSTOM_OPERATORS": "true",
     },
     tags = ["manual"],
-    tars = ["//src/indexing/docpipe_operators:operators.pkg"],
+    tars = ["//ingestion/docpipe/docpipe_operators:operators.pkg"],
 )
 
 oci_load(

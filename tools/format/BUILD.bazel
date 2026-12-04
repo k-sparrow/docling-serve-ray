@@ -1,7 +1,7 @@
 """Formatting, mirroring Artemis's tools/format/BUILD.bazel: ruff for Python,
 buildifier for Starlark (BUILD.bazel/MODULE.bazel/*.bzl), yamlfmt for YAML
 (docker-compose.yml, GitHub workflows, structure_test.yaml configs) -- plus
-gofumpt for Go (src/callback_relay), which Artemis has none of. gofumpt is a
+gofumpt for Go (orchestration/callback_relay), which Artemis has none of. gofumpt is a
 strict superset of gofmt: gofmt-clean output, with a few more rules.
 """
 

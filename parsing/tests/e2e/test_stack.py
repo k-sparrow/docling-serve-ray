@@ -16,7 +16,11 @@ import pytest
 pytestmark = pytest.mark.e2e
 
 _SAMPLE_PDF = (
-    Path(__file__).resolve().parents[1] / "integration" / "fixtures" / "sample.pdf"
+    Path(__file__).resolve().parents[3]
+    / "tools"
+    / "testing"
+    / "fixtures"
+    / "sample.pdf"
 )
 
 _MINIO_ENDPOINT = "http://localhost:9000"

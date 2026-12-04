@@ -3,6 +3,33 @@
 # -------------------------------------
 #
 
-# Referenced by tests/integration and tests/e2e's DockerCompose fixtures
-# (opt-in via DOCLING_COMPOSE_CPU_OVERLAY) and by their py_test `data`.
-exports_files(["docker-compose.cpu.yml"])
+load("//tools/testing:pytest.bzl", py_test = "pytest_test")
+
+# The parsing stack: MinIO, Redis, Ray, the patched docling-serve, the facade
+# and nginx. docker-compose.yml is read by parsing/tests/{integration,e2e} and
+# orchestration/tests/system; the CPU overlay (opt-in via
+# DOCLING_COMPOSE_CPU_OVERLAY) swaps in the patched image's -cpu variant for
+# GPU-less CI runners.
+exports_files([
+    "docker-compose.yml",
+    "docker-compose.cpu.yml",
+])
+
+# docling-serve must run our patched image (the 429 handler in
+# patches/docling_serve/app.py), never upstream's. Fails if ray-head,
+# ray-worker or docling-serve in this stack's compose files names anything but
+# a docling-serve-ray-patched tag, or if any compose file in the repo names an
+# upstream docling-project image. Static: no Docker, so it runs in
+# `bazel test //...`.
+py_test(
+    name = "patched_image_test",
+    srcs = ["test_patched_image.py"],
+    data = [
+        "docker-compose.cpu.yml",
+        "docker-compose.yml",
+        "//ingestion/docpipe:docker-compose.yml",
+        "//orchestration:docker-compose.yml",
+        "//orchestration/tests/system:docker-compose.override.yml",
+        "//parsing/tests/integration:docker-compose.override.yml",
+    ],
+)

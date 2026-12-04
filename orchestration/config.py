@@ -10,7 +10,7 @@ options.
 
 Defaults target a host-side run (the starter CLI, published ports on
 localhost). The worker container overrides them via ORCH_* env vars in
-src/orchestration/docker-compose.yml.
+orchestration/docker-compose.yml.
 """
 
 from functools import lru_cache
@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     tenant_id_header: str = "X-Tenant-Id"
 
     # Where docling-serve's Ray workers reach the callback relay
-    # (src/callback_relay), which turns docling's completion callback into
+    # (orchestration/callback_relay), which turns docling's completion callback into
     # the workflow's task_completed signal. Unset: no callback is registered
     # and workflows advance on their safety polls alone.
     callback_base_url: str | None = None

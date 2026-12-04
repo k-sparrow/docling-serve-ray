@@ -6,7 +6,7 @@ project memory for the research this follows).
 Locally/in production this runs docker-compose.yml genuinely unmodified. The
 one exception is CI: GitHub-hosted runners have no GPU, and ray-head/
 ray-worker/docling-serve all hard-require one in the base compose file, so
-DOCLING_COMPOSE_CPU_OVERLAY layers tests/ci/docker-compose.cpu.yml on top --
+DOCLING_COMPOSE_CPU_OVERLAY layers parsing/docker-compose.cpu.yml on top --
 same patch, same version, CPU-only image and no GPU device reservation. See
 that file's own header comment for the full reasoning.
 """
@@ -19,10 +19,10 @@ import httpx
 import pytest
 from testcontainers.compose import DockerCompose
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_CPU_OVERLAY = "tests/ci/docker-compose.cpu.yml"
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_CPU_OVERLAY = "parsing/docker-compose.cpu.yml"
 
-# See the identical note in tests/integration/conftest.py: testcontainers'
+# See the identical note in parsing/tests/integration/conftest.py: testcontainers'
 # DockerCompose never sets a project name itself, so it'd otherwise collide
 # with the integration layer (both point `context` at this same repo root).
 os.environ["COMPOSE_PROJECT_NAME"] = "docling-serve-ray-e2e"
@@ -53,7 +53,7 @@ def _wait_for_http(url: str, *, timeout: float) -> None:
 def stack_url():
     compose = DockerCompose(
         context=str(_REPO_ROOT),
-        compose_file_name=_compose_files("docker-compose.yml"),
+        compose_file_name=_compose_files("parsing/docker-compose.yml"),
         pull=False,
         build=False,
     )

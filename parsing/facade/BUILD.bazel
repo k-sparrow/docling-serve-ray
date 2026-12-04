@@ -1,7 +1,7 @@
 """Bazel/rules_oci build for the facade image.
 
 Follows rules_oci's Python guide (aspect-build/bazel-examples/oci_python_image),
-the same as the orchestration worker at //src/orchestration: an
+the same as the orchestration worker at //orchestration: an
 aspect_rules_py py_binary -- launched from a venv over rules_python's hermetic
 interpreter and the pinned @pip wheels -- split by py_image_layer into
 interpreter, site-packages and app layers, onto plain Ubuntu. The image has no
@@ -71,7 +71,7 @@ py_image_layer(
 oci_image(
     name = "image",
     base = "@ubuntu",
-    entrypoint = ["/src/facade/serve"],
+    entrypoint = ["/parsing/facade/serve"],
     exposed_ports = ["8000/tcp"],
     tars = [":layers"],
     user = "ubuntu",
@@ -85,11 +85,11 @@ platform_transition_filegroup(
 
 container_structure_test(
     name = "structure_test",
-    configs = ["//src/facade/tests/structural:structure_test.yaml"],
+    configs = ["//parsing/facade/tests/structural:structure_test.yaml"],
     image = ":transitioned_image",
 )
 
-# bazel run //src/facade:tarball
+# bazel run //parsing/facade:tarball
 # loads the facade image into the local Docker daemon as:
 #   docling-serve-ray-facade:bazel
 #   docling-serve-ray-facade:latest
@@ -102,7 +102,7 @@ oci_load(
     ],
 )
 
-# bazel run //src/facade:push
+# bazel run //parsing/facade:push
 # Pushes to GHCR -- run in CI only (see .github/workflows/ci.yml's
 # push-images job), after tests pass, on push to main.
 oci_push(

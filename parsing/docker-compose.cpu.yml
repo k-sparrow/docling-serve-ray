@@ -1,5 +1,5 @@
 # CI-only overlay: points ray-head/ray-worker/docling-serve at the
-# CPU-patched image (see src/patches/docling_serve/BUILD.bazel's
+# CPU-patched image (see parsing/patches/docling_serve/BUILD.bazel's
 # `:tarball.cpu`) instead of the GPU-only docling-serve-ray-patched build the
 # real docker-compose.yml uses, and clears the NVIDIA GPU device reservation
 # those three services declare -- GitHub-hosted CI runners have no GPU, so
@@ -8,9 +8,9 @@
 #
 # Never used outside CI: local/production runs against a real GPU box use
 # docker-compose.yml unmodified. Layered on top via
-# `compose_file_name=[..., "tests/ci/docker-compose.cpu.yml"]`, gated behind
-# an env var each conftest.py checks (see tests/integration/conftest.py and
-# tests/e2e/conftest.py) so this file is opt-in, not a silent default.
+# `compose_file_name=[..., "parsing/docker-compose.cpu.yml"]`, gated behind
+# an env var each conftest.py checks (see parsing/tests/integration/conftest.py and
+# parsing/tests/e2e/conftest.py) so this file is opt-in, not a silent default.
 services:
   ray-head:
     image: docling-serve-ray-patched:v1.36.0-bazel-cpu
