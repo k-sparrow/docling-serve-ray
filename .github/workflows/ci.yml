@@ -25,7 +25,7 @@ name: CI
 # `bazel test //:test.docker` instead. GitHub-hosted runners have no GPU,
 # and docker-compose.yml's ray-head/ray-worker/docling-serve all hard-
 # require one, so this runs against the CPU-patched variant instead (see
-# tests/ci/docker-compose.cpu.yml and DOCLING_COMPOSE_CPU_OVERLAY) --
+# parsing/docker-compose.cpu.yml and DOCLING_COMPOSE_CPU_OVERLAY) --
 # verified empirically that the full claim-check round trip and e2e
 # routing both still pass running on CPU against this suite's tiny fixture
 # PDF. Runs in parallel with `test` (both gated behind `lint`, not each
@@ -101,11 +101,11 @@ jobs:
 
       - name: Load images (CPU-patched docling-serve, facade, nginx, orchestration worker, callback relay)
         run: |
-          bazel run //src/patches/docling_serve:tarball.cpu
-          bazel run //src/facade:tarball
-          bazel run //src/nginx:tarball
-          bazel run //src/orchestration:tarball
-          bazel run //src/callback_relay:tarball
+          bazel run //parsing/patches/docling_serve:tarball.cpu
+          bazel run //parsing/facade:tarball
+          bazel run //parsing/nginx:tarball
+          bazel run //orchestration:tarball
+          bazel run //orchestration/callback_relay:tarball
 
       - name: bazel test //:test.docker
         env:

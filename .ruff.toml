@@ -14,5 +14,5 @@ exclude = [
 # feeds a tar layer -- the patch is covered by the image's structure and
 # import tests instead.)
 exclude = [
-    "src/patches/docling_serve/app.py",
+    "parsing/patches/docling_serve/app.py",
 ]

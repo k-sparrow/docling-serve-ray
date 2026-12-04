@@ -14,7 +14,7 @@ name: Nightly Docker tests
 # GPU note: docker-compose.yml's ray-head/ray-worker/docling-serve all hard-
 # require an NVIDIA GPU (deploy.resources.reservations.devices), which
 # GitHub-hosted runners don't have. DOCLING_COMPOSE_CPU_OVERLAY=1 makes both
-# conftest.py fixtures layer tests/ci/docker-compose.cpu.yml on top, which
+# conftest.py fixtures layer parsing/docker-compose.cpu.yml on top, which
 # points those three services at the CI-only CPU-patched image instead and
 # clears the GPU reservation -- same one-line jobkit fix, same version, just
 # a different torch/onnxruntime backend. Verified empirically (not just
@@ -54,11 +54,11 @@ jobs:
 
       - name: Load images (CPU-patched docling-serve, facade, nginx, orchestration worker, callback relay)
         run: |
-          bazel run //src/patches/docling_serve:tarball.cpu
-          bazel run //src/facade:tarball
-          bazel run //src/nginx:tarball
-          bazel run //src/orchestration:tarball
-          bazel run //src/callback_relay:tarball
+          bazel run //parsing/patches/docling_serve:tarball.cpu
+          bazel run //parsing/facade:tarball
+          bazel run //parsing/nginx:tarball
+          bazel run //orchestration:tarball
+          bazel run //orchestration/callback_relay:tarball
 
       - name: bazel test //:test.docker
         env:

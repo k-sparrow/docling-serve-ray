@@ -7,9 +7,7 @@ This project is a self-hosted, GPU-accelerated deployment of
 [Ray Serve](https://docs.ray.io/en/latest/serve/index.html), built around two
 real problems found in docling-serve v1.29.0 / docling-jobkit 3.2.0's Ray
 orchestrator while operating it. Neither is a configuration mistake on this
-repo's side — both are traced to root cause in upstream code (see
-[`upstream-issue-draft.md`](../upstream-issue-draft.md) for the full write-up
-with reproductions).
+repo's side — both are traced to root cause in upstream code, as below.
 
 ### Bug 1 — every S3-source batch conversion fails under Ray
 
@@ -110,7 +108,7 @@ flowchart TB
         minio[("MinIO / S3<br/>docling-input, docling-output")]
     end
 
-    subgraph orch[Durable orchestration: src/orchestration, separate compose]
+    subgraph orch[Durable orchestration: orchestration, separate compose]
         starter["starter CLI"]
         temporal["Temporal server :7233<br/>+ UI :8080"]
         pg[("Postgres<br/>workflow state")]
@@ -145,9 +143,9 @@ flowchart TB
   paths to the facade (`/v1/convert/file`, `/v1/convert/file/async`,
   `/v1/result/*`); everything else goes straight to `docling-serve`
   unmodified, including `/v1/convert/source/batch`, which is already
-  S3-native and byte-free. Config: `src/nginx/nginx.conf`.
+  S3-native and byte-free. Config: `parsing/nginx/nginx.conf`.
 - **facade** — see [Motivation](#motivation) above. FastAPI app
-  (`src/facade/{main,service,dependencies,utils,schemas}.py`). Streams
+  (`parsing/facade/{main,service,dependencies,utils,schemas}.py`). Streams
   uploads to S3 via `aioboto3`'s async multipart `upload_fileobj` instead of
   buffering them in memory, so peak RAM per upload is bounded by the client's
   part size, not file size. Deletes its S3 objects and its own Redis record
@@ -168,7 +166,7 @@ flowchart TB
   any S3-compatible endpoint; MinIO here is purely the local/dev stand-in
   (Chainguard's from-source image — MinIO's own images are no longer
   publicly pullable).
-- **Temporal orchestration** (`src/orchestration/`, its own
+- **Temporal orchestration** (`orchestration/`, its own
   `docker-compose.yml`) — a second, independent entrypoint into the same
   backend, for documents *already in S3*. It talks to raw docling-serve
   directly, not through nginx/the facade: its inputs are S3 coordinates,
@@ -177,7 +175,7 @@ flowchart TB
   (Postgres-backed) + UI + one worker process + the callback relay; the
   worker and the relay join the main stack's network by name. See
   [the Temporal path](#request-flow-the-temporal-path).
-- **Callback relay** (`src/callback_relay/`, Go) — receives docling-serve's
+- **Callback relay** (`orchestration/callback_relay/`, Go) — receives docling-serve's
   task-completion callbacks on `/v1/callbacks/{workflow id}` and turns each
   into a `task_completed` signal for that workflow. Stateless: the URL names
   the workflow and the payload names the task, so it keeps no lookup table and
@@ -188,7 +186,7 @@ flowchart TB
 ## Request flow: the claim-check path
 
 Tracing `POST /v1/convert/file/async` through to `GET /v1/result/{task_id}`
-— the two routes the facade actually reworks (`src/facade/service.py`):
+— the two routes the facade actually reworks (`parsing/facade/service.py`):
 
 ```mermaid
 flowchart TD
@@ -232,7 +230,7 @@ Two details worth calling out:
 ## Request flow: the Temporal path
 
 One `ConvertDocumentWorkflow` per S3 object, started by the CLI
-(`bazel run //src/orchestration:start -- convert --prefix incoming/`):
+(`bazel run //orchestration:start -- convert --prefix incoming/`):
 
 ```mermaid
 sequenceDiagram
@@ -296,7 +294,7 @@ Properties worth knowing:
   workflow's history on the server, so a worker restart resumes the wait on
   the same docling task. Verified by SIGKILLing the worker right after
   submit, letting docling call back while no worker runs, and restarting it
-  (`tests/temporal/`).
+  (`orchestration/tests/system/`).
 - **At-least-once submits.** docling-serve has no idempotency key: a crash
   between the POST landing and the activity completing means one duplicate
   conversion into the same per-document prefix (costs GPU time, corrupts
@@ -330,7 +328,7 @@ serial submit, callback or safety poll, TaskLost resubmits, the per-document
 verdict):
 
 ```bash
-bazel run //src/orchestration:start -- chunk --prefix incoming/ \
+bazel run //orchestration:start -- chunk --prefix incoming/ \
     --chunking-options '{"chunker": "hybrid", "max_tokens": 512}' --wait
 ```
 
@@ -382,19 +380,25 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   Bazel — excluded from a plain `//...` sweep, named explicitly here or via
   CI. GitHub-hosted runners have no GPU, so CI runs this suite against a
   CPU-only image variant instead (`DOCLING_COMPOSE_CPU_OVERLAY=1`, see
-  `tests/ci/`); locally, against real GPU hardware, it uses the unmodified
+  `parsing/docker-compose.cpu.yml`); locally, against real GPU hardware, it uses the unmodified
   stack.
 - **Functional vs. structural**: tests split into `functional/` (real test
   code) and `structural/` (`container_structure_test` YAML configs).
-  `src/facade/` and `src/nginx/` keep theirs under their own `tests/`; the
-  docling-serve patch's are in the top-level `tests/patches/docling_serve/`,
-  orchestration's in `tests/orchestration/`.
-- **Integration vs. e2e**: `tests/integration/` proves the facade's
+  Each component keeps them in its own `tests/` (`parsing/facade/tests/`,
+  `parsing/nginx/tests/`, `parsing/patches/docling_serve/tests/`,
+  `orchestration/tests/`, `ingestion/docpipe/tests/`). The Docker suites sit
+  with the project they exercise: `parsing/tests/{integration,e2e}/` and
+  `orchestration/tests/system/`.
+- **Patched image guard**: `//parsing:patched_image_test` reads every compose
+  file and fails if ray-head, ray-worker or docling-serve runs anything but a
+  `docling-serve-ray-patched` tag, or if any service names an upstream
+  `docling-project` image. Static, so it runs in `bazel test //...`.
+- **Integration vs. e2e**: `parsing/tests/integration/` proves the facade's
   claim-check logic against a genuinely running `docling-serve`, with nginx
-  deliberately excluded — that's `tests/e2e/`'s job, which additionally
+  deliberately excluded — that's `parsing/tests/e2e/`'s job, which additionally
   proves the routing itself (hitting everything through nginx, the only path
   a real client would use).
-- **Orchestration**: its tests live under the top-level `tests/orchestration/`,
+- **Orchestration**: its tests live under `orchestration/tests/`,
   with the worker image's structure test in `structural/`. `functional/`
   covers activity failure classification (mocked docling-serve), request bodies checked
   against docling-serve's own request models (`docling-slim`, test-only), and
@@ -405,7 +409,7 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   workflows, stopping the worker lets an in-flight submit finish, and a
   document in flight can't be dispatched twice. Callbacks are sent as the
   relay's raw JSON, pinning the signal contract from the Python side;
-  `src/callback_relay/relay` pins it from the Go side. `tests/temporal/` runs
+  `orchestration/callback_relay/relay` pins it from the Go side. `orchestration/tests/system/` runs
   both real stacks (backend + Temporal + relay): each way a workflow is woken
   (the callback, the safety poll with the relay down, a callback landing
   while no worker runs); each way docling reports trouble (an unreadable
@@ -443,32 +447,32 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   user, who owns the runfiles because the launcher creates the binary's venv
   there on every start. Not distroless: the launcher is a bash script.
 - **docling-pipelines image** (proof of concept, not in `load.all`/`push.all`
-  or CI) — `//src/indexing:image` builds docling-pipelines' own Dockerfile
+  or CI) — `//ingestion/docpipe:image` builds docling-pipelines' own Dockerfile
   with rules_buildx and layers our custom operators on it with rules_oci. See
-  [build/docling-pipelines.md](build/docling-pipelines.md) for the build tree
+  [ingestion/docpipe/README.md](../ingestion/docpipe/README.md) for the build tree
   and what each target does.
-- **Temporal stack** — `docker compose -f src/orchestration/docker-compose.yml up -d`,
+- **Temporal stack** — `docker compose -f orchestration/docker-compose.yml up -d`,
   after the main stack (the worker and the relay join its network). Official
   `temporalio/{server,admin-tools,ui}` + `postgres` images pinned by digest;
   schema setup and namespace creation are idempotent one-shots. Host ports
   bind to localhost and are overridable (`TEMPORAL_HOST_PORT`,
   `TEMPORAL_UI_HOST_PORT`) for machines already running another Temporal.
   `temporal-postgres` also joins the shared network, for the indexing stack.
-- **Indexing stack** (proof of concept) — `docker compose -f src/indexing/docker-compose.yml up -d`,
+- **Indexing stack** (proof of concept) — `docker compose -f ingestion/docpipe/docker-compose.yml up -d`,
   after the main and Temporal stacks: docling-pipelines' API and a Prefect
   process-pool worker (the image above), Prefect server, TEI and a single-node
   OpenSearch. A one-shot `pg-init` creates its `prefect` and `docpipe`
   databases in `temporal-postgres`. See
-  [build/docling-pipelines.md](build/docling-pipelines.md#running-it).
+  [ingestion/docpipe/README.md](../ingestion/docpipe/README.md#running-it).
 - **`Containerfile` fallback** — the patched docling-serve also has a plain
-  `docker build`-able `src/patches/docling_serve/Containerfile` next to its
+  `docker build`-able `parsing/patches/docling_serve/Containerfile` next to its
   `BUILD.bazel`, for anyone iterating without Bazel set up. The facade, the
   orchestration worker and the callback relay are built by Bazel only.
-- **`docker compose up`** — brings up the full stack against the locally
+- **`docker compose -f parsing/docker-compose.yml up`** — brings up the parsing stack against the locally
   loaded/built images: MinIO, Redis, ray-head/ray-worker, `docling-serve`,
   `facade`, `nginx`. Only `nginx` (`5001`) and MinIO (`9000`/`9001`, for
   direct S3-source-batch uploads bypassing the facade — see
-  `scripts/send_pdf.py`) publish host ports; everything else is reachable
+  `parsing/scripts/send_pdf.py`) publish host ports; everything else is reachable
   only over the internal Compose network.
 - **CI/CD** (`.github/workflows/`):
   - `ci.yml` — on every PR and push to `main`: `lint` (the ruff aspect
@@ -488,4 +492,4 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   reproducible builds (required for the facade, the orchestration worker and
   the relay, optional for the patched docling-serve image with its
   `Containerfile` fallback); Python 3 with
-  `httpx`, `tenacity` and `boto3` to run `scripts/send_pdf.py`.
+  `httpx`, `tenacity` and `boto3` to run `parsing/scripts/send_pdf.py`.

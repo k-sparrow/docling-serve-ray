@@ -3,7 +3,7 @@
 # Bazel target gets only the packages its own deps name, so nothing here
 # reaches an image that doesn't use it -- test tooling included.
 aioboto3  # facade
-boto3  # orchestration, scripts/send_pdf.py
+boto3  # orchestration, parsing/scripts/send_pdf.py
 docker  # tests
 # docling-serve's own request models, to check the bodies the orchestration
 # builds against (its unit tests). Pinned to what the docling-serve base image
@@ -11,14 +11,14 @@ docker  # tests
 # model runtimes.
 docling-slim==2.132.0
 fastapi  # facade
-httpx  # facade, orchestration, scripts/send_pdf.py, tests
-pillow  # tests/temporal: renders the OCR-bound fixture PDF
+httpx  # facade, orchestration, parsing/scripts/send_pdf.py, tests
+pillow  # orchestration/tests/system: renders the OCR-bound fixture PDF
 pydantic-settings  # facade, orchestration
 pytest  # tests
 pytest-asyncio  # tests
 python-multipart  # facade
 redis  # facade
 temporalio  # orchestration
-tenacity  # scripts/send_pdf.py
+tenacity  # parsing/scripts/send_pdf.py
 testcontainers  # tests
 uvicorn[standard]  # facade

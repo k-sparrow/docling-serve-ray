@@ -1,0 +1,27 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+load("@pip//:requirements.bzl", "requirement")
+load("//tools/testing:pytest.bzl", py_test = "pytest_test")
+
+py_test(
+    name = "test_patch_is_imported",
+    srcs = ["test_patch_is_imported.py"],
+    # Shells out to the real Docker daemon (docker.from_env()) -- needs the
+    # host's Docker socket, which Bazel's sandbox doesn't expose. Also
+    # depends on `bazel run //parsing/patches/docling_serve:tarball` already
+    # having loaded the image locally; not run as part of a plain
+    # `bazel test //...`.
+    tags = [
+        "integration",
+        "local",
+        "manual",
+    ],
+    # So //:test.docker can depend on it.
+    visibility = ["//:__pkg__"],
+    deps = [
+        requirement("docker"),
+    ],
+)

@@ -1,0 +1,98 @@
+"""docling-pipelines with our custom operators baked in.
+
+docling-pipelines publishes no image, so this builds its own
+docker/Dockerfile (v2.1.0, pinned in MODULE.bazel) with BuildX inside a Bazel
+action, then layers our operators onto the result with a plain rules_oci
+`oci_image` -- the same oci_image / oci_load / oci_push shape as the other
+images here, on a base Bazel built instead of one it pulled.
+
+    bazel build //ingestion/docpipe:image     # OCI layout
+    bazel run //ingestion/docpipe:tarball     # docker load as docling-serve-ray-docpipe
+
+Every target is `manual`: the BuildX step needs the host's Docker daemon and
+the network (npm ci, uv pip install), and takes minutes, so a plain
+`bazel build //...` sweep skips it.
+"""
+
+load("@rules_buildx//buildx:defs.bzl", "buildx_build", "buildx_context_local", "buildx_context_oci_layout")
+load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
+load("//ingestion/docpipe/docpipe_operators:defs.bzl", "OPERATORS_DIR")
+
+package(default_visibility = ["//:__subpackages__"])
+
+# Read by //parsing:patched_image_test, which scans every compose file.
+exports_files(["docker-compose.yml"])
+
+# The Dockerfile's COPY sources, staged at their paths in the docling-pipelines
+# repository (frontend/..., src/docpipe/..., pyproject.toml, uv.lock).
+buildx_context_local(
+    name = "docling_pipelines_context",
+    srcs = ["@docling_pipelines//:docker_context"],
+    tags = ["manual"],
+)
+
+# The Dockerfile's three FROM images, from the digests in MODULE.bazel.
+# BuildX swaps one in for any FROM whose image reference matches its
+# build_context key below exactly.
+FROM_IMAGES = {
+    "registry.access.redhat.com/ubi10/nodejs-22": "@ubi10_nodejs_22",
+    "registry.access.redhat.com/ubi9/python-312": "@ubi9_python_312",
+    "registry.access.redhat.com/ubi9/python-312-minimal": "@ubi9_python_312_minimal",
+}
+
+[
+    buildx_context_oci_layout(
+        name = layout.lstrip("@") + "_context",
+        layout = layout,
+        tags = ["manual"],
+    )
+    for layout in FROM_IMAGES.values()
+]
+
+# Runs docker/Dockerfile on a temporary BuildX builder (created and removed
+# by the action, in its own buildx config, so the host's builders are left
+# alone) and outputs an OCI layout. A fresh builder has no BuildKit cache, so
+# a rebuild redoes npm ci and the Python installs; Bazel only reruns it when
+# an input changes.
+buildx_build(
+    name = "docling_pipelines_base",
+    srcs = [":docling_pipelines_context"],
+    build_context = {
+        ref: ":" + layout.lstrip("@") + "_context"
+        for ref, layout in FROM_IMAGES.items()
+    },
+    buildx_flags = [
+        "--build-arg",
+        "COMPUTE_BACKEND=cpu",
+    ],
+    dockerfile = "@docling_pipelines//:docker/Dockerfile",
+    tags = ["manual"],
+)
+
+oci_image(
+    name = "image",
+    base = ":docling_pipelines_base",
+    env = {
+        # A directory: every module in it is imported as deployer-installed
+        # (trusted) operators.
+        "DOCPIPE_CUSTOM_OPERATORS": OPERATORS_DIR,
+        # A no-op in v2.1.0, set for newer releases: the factory reads it only
+        # when called with enable_custom_operators=None, and every caller
+        # passes True (checked in the image's source). Setting the directory
+        # above is what turns our operators on, and "false" here doesn't
+        # turn them off.
+        "DOCPIPE_ENABLE_CUSTOM_OPERATORS": "true",
+    },
+    tags = ["manual"],
+    tars = ["//ingestion/docpipe/docpipe_operators:operators.pkg"],
+)
+
+oci_load(
+    name = "tarball",
+    image = ":image",
+    repo_tags = [
+        "docling-serve-ray-docpipe:bazel",
+        "docling-serve-ray-docpipe:latest",
+    ],
+    tags = ["manual"],
+)

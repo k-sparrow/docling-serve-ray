@@ -15,15 +15,24 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design write-up 
 
 ## What's here
 
-- **`docker-compose.yml`** — the full stack: MinIO, Redis, a Ray head/worker pair, `docling-serve` (`ray` engine, GPU passthrough, PDF page-slice fan-out tuned for a single-GPU VRAM budget), the `facade`, and `nginx` in front of both.
-- **`src/facade/`** — the claim-check facade (FastAPI: `main.py`/`service.py`/`dependencies.py`/`utils.py`/`schemas.py`). Streams uploads to S3 via `aioboto3` instead of buffering them in memory, so peak RAM per upload is bounded by the client's part size, not file size.
-- **`src/nginx/`** — `nginx.conf` baked into an image via Bazel, routing the three facade-owned paths there and everything else to `docling-serve` directly.
-- **`src/patches/docling_serve/app.py`** — the patched `docling-serve` image (base: official `docling-serve-cu128:v1.36.0`). Registers the missing `QueueLimitExceededError` → 429 exception handler; stock docling-serve lets a full queue surface as an unhandled 500 ([docling-serve#581](https://github.com/docling-project/docling-serve/issues/581), fix [#583](https://github.com/docling-project/docling-serve/pull/583) unmerged).
-- **Upstreamed:** this repo previously also patched a `docling-jobkit` bug — `SourceChunkConvertRequest.chunk` typed as the dynamically-parameterized generic `DocumentChunk[Any, Any]`, which Ray's cross-process Serve-replica (de)serialization cannot reconstruct (`ray.exceptions.RaySystemError: System error: 'type'`), breaking *every* S3-source batch conversion under the Ray engine. Fixed upstream in [docling-jobkit#263](https://github.com/docling-project/docling-jobkit/pull/263) (jobkit v3.8.1, first shipped in docling-serve v1.36.0), so the overlay is gone; the image's structure test still asserts the base carries the fix. A second, related finding — Redis durably persisting document bytes and connector credentials in plaintext — is drafted but not yet fixed; see [`upstream-issue-draft.md`](upstream-issue-draft.md).
+The repo holds three projects, each with its own `docker-compose.yml`, BUILD files and tests, plus shared Bazel tooling:
+
+| Directory | What it is |
+|---|---|
+| [`parsing/`](parsing/) | Document parsing: the patched docling-serve on Ray, the claim-check facade and nginx |
+| [`orchestration/`](orchestration/) | Temporal workflows that drive parsing, and the Go callback relay |
+| [`ingestion/docpipe/`](ingestion/docpipe/) | docling-pipelines indexing the chunks into OpenSearch (proof of concept) |
+| [`tools/`](tools/) | format, lint, platforms and test macros shared by all three |
+
+- **`parsing/docker-compose.yml`** — the parsing stack: MinIO, Redis, a Ray head/worker pair, `docling-serve` (`ray` engine, GPU passthrough, PDF page-slice fan-out tuned for a single-GPU VRAM budget), the `facade`, and `nginx` in front of both.
+- **`parsing/facade/`** — the claim-check facade (FastAPI: `main.py`/`service.py`/`dependencies.py`/`utils.py`/`schemas.py`). Streams uploads to S3 via `aioboto3` instead of buffering them in memory, so peak RAM per upload is bounded by the client's part size, not file size.
+- **`parsing/nginx/`** — `nginx.conf` baked into an image via Bazel, routing the three facade-owned paths there and everything else to `docling-serve` directly.
+- **`parsing/patches/docling_serve/app.py`** — the patched `docling-serve` image (base: official `docling-serve-cu128:v1.36.0`). Registers the missing `QueueLimitExceededError` → 429 exception handler; stock docling-serve lets a full queue surface as an unhandled 500 ([docling-serve#581](https://github.com/docling-project/docling-serve/issues/581), fix [#583](https://github.com/docling-project/docling-serve/pull/583) unmerged).
+- **Upstreamed:** this repo previously also patched a `docling-jobkit` bug — `SourceChunkConvertRequest.chunk` typed as the dynamically-parameterized generic `DocumentChunk[Any, Any]`, which Ray's cross-process Serve-replica (de)serialization cannot reconstruct (`ray.exceptions.RaySystemError: System error: 'type'`), breaking *every* S3-source batch conversion under the Ray engine. Fixed upstream in [docling-jobkit#263](https://github.com/docling-project/docling-jobkit/pull/263) (jobkit v3.8.1, first shipped in docling-serve v1.36.0), so the overlay is gone; the image's structure test still asserts the base carries the fix. A second, related finding — Redis durably persisting document bytes and connector credentials in plaintext — is still unfixed upstream; see [Bug 2](docs/ARCHITECTURE.md#bug-2--multipart-uploads-durably-persist-full-document-bytes-and-connector-credentials-into-redis).
 - **`MODULE.bazel`** plus each component's own `BUILD.bazel` — reproducible Bazel/rules_oci builds for all five images, pinned to their upstream bases by digest. The patched docling-serve also has a `Containerfile` as a plain-`docker build` fallback; the facade, the orchestration worker and the callback relay are built by Bazel only.
-- **`src/orchestration/`** — durable conversion and chunking with Temporal: one `ConvertDocumentWorkflow` per document already in S3, and a `ChunkDocumentWorkflow` that chunks a finished conversion without re-running it, submitted serially to docling-serve, sleeping until docling calls back, surviving worker/server restarts without re-converting. Its own `docker-compose.yml` (Temporal + Postgres + UI + worker + callback relay). See [Durable conversion with Temporal](#durable-conversion-with-temporal).
-- **`src/callback_relay/`** — a small Go service that receives docling-serve's task-completion callbacks and signals the workflow waiting on each task. Built with rules_go/gazelle and rules_oci onto `distroless/static`, following rules_oci's Go guide.
-- **`scripts/send_pdf.py`** — exercises the S3-source batch path end-to-end: uploads every PDF in a local directory to MinIO, submits a `/v1/convert/source/batch` job through nginx, polls until it terminates, and lists the converted output objects.
+- **`orchestration/`** — durable conversion and chunking with Temporal: one `ConvertDocumentWorkflow` per document already in S3, and a `ChunkDocumentWorkflow` that chunks a finished conversion without re-running it, submitted serially to docling-serve, sleeping until docling calls back, surviving worker/server restarts without re-converting. Its own `docker-compose.yml` (Temporal + Postgres + UI + worker + callback relay). See [Durable conversion with Temporal](#durable-conversion-with-temporal).
+- **`orchestration/callback_relay/`** — a small Go service that receives docling-serve's task-completion callbacks and signals the workflow waiting on each task. Built with rules_go/gazelle and rules_oci onto `distroless/static`, following rules_oci's Go guide.
+- **`parsing/scripts/send_pdf.py`** — exercises the S3-source batch path end-to-end: uploads every PDF in a local directory to MinIO, submits a `/v1/convert/source/batch` job through nginx, polls until it terminates, and lists the converted output objects.
 
 ## Quickstart
 
@@ -31,13 +40,13 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design write-up 
 # Build and load all five images (patched docling-serve, facade, nginx, orchestration worker, callback relay)
 bazel run //:load.all
 
-docker compose up
+docker compose -f parsing/docker-compose.yml up
 ```
 
 Then drop some PDFs in `/tmp/docling-pdfs` and run:
 
 ```bash
-python scripts/send_pdf.py
+python parsing/scripts/send_pdf.py
 ```
 
 Or hit the facade's own multipart endpoint directly (through nginx, at `http://localhost:5001`) — `POST /v1/convert/file/async` with a `files` field, same contract as native docling-serve, no client-side changes needed.
@@ -62,11 +71,11 @@ While docling converts, the workflow sleeps and holds no worker slot. Each submi
 
 ```bash
 # Main stack first -- the Temporal worker joins its network.
-docker compose up -d
-docker compose -f src/orchestration/docker-compose.yml up -d
+docker compose -f parsing/docker-compose.yml up -d
+docker compose -f orchestration/docker-compose.yml up -d
 
 # Dispatch every object under a prefix (json is always produced, alongside --to-formats).
-bazel run //src/orchestration:start -- convert --prefix incoming/ --wait
+bazel run //orchestration:start -- convert --prefix incoming/ --wait
 ```
 
 Outputs land under `docling-output/temporal/{bucket}/{key}/convert/`.
@@ -74,11 +83,11 @@ Outputs land under `docling-output/temporal/{bucket}/{key}/convert/`.
 Chunk the converted documents (it chunks each object's existing DoclingDocument JSON, skipping objects not converted yet):
 
 ```bash
-bazel run //src/orchestration:start -- chunk --prefix incoming/ \
+bazel run //orchestration:start -- chunk --prefix incoming/ \
     --chunking-options '{"chunker": "hybrid", "max_tokens": 512}' --wait
 ```
 
-Chunking is the same batch endpoint fed the converted JSON (`from_formats=["json_docling"]`, `to_formats=["chunks"]`), so it skips layout and OCR entirely. Each document gets one `.chunks.jsonl` under `docling-output/temporal/{bucket}/{key}/chunk/{id}/`, where `id` is a hash of the chunking options: different configurations sit side by side, and re-running one overwrites it. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#chunking-chunkdocumentworkflow). The Temporal UI is at `http://localhost:8080`. If another local Temporal already holds `7233`/`8080`, set `TEMPORAL_HOST_PORT` / `TEMPORAL_UI_HOST_PORT` on the compose command and point the starter at it with `ORCH_TEMPORAL_ADDRESS=localhost:<port>`. Run **one** worker replica: submits are serialized per worker process. The relay is stateless and can run several. Set `CALLBACK_TOKEN` on the compose command outside local development: the worker and the relay share it, and docling-serve keeps it in its Redis task records, which is why the relay is never published to the host. Each activity's start-to-close timeout (one attempt) is a worker setting: `ORCH_SUBMIT_CONVERSION_START_TO_CLOSE_SECONDS` (default 120), `ORCH_SUBMIT_CHUNKING_START_TO_CLOSE_SECONDS` (120), `ORCH_CHECK_TASK_START_TO_CLOSE_SECONDS` (120), `ORCH_FETCH_OUTCOME_START_TO_CLOSE_SECONDS` (120) and `ORCH_COLLECT_OUTPUTS_START_TO_CLOSE_SECONDS` (300). Set them in the shell or in `src/orchestration/.env` (gitignored); a worker restart applies them to in-flight workflows too. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#request-flow-the-temporal-path) for the failure semantics.
+Chunking is the same batch endpoint fed the converted JSON (`from_formats=["json_docling"]`, `to_formats=["chunks"]`), so it skips layout and OCR entirely. Each document gets one `.chunks.jsonl` under `docling-output/temporal/{bucket}/{key}/chunk/{id}/`, where `id` is a hash of the chunking options: different configurations sit side by side, and re-running one overwrites it. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#chunking-chunkdocumentworkflow). The Temporal UI is at `http://localhost:8080`. If another local Temporal already holds `7233`/`8080`, set `TEMPORAL_HOST_PORT` / `TEMPORAL_UI_HOST_PORT` on the compose command and point the starter at it with `ORCH_TEMPORAL_ADDRESS=localhost:<port>`. Run **one** worker replica: submits are serialized per worker process. The relay is stateless and can run several. Set `CALLBACK_TOKEN` on the compose command outside local development: the worker and the relay share it, and docling-serve keeps it in its Redis task records, which is why the relay is never published to the host. Each activity's start-to-close timeout (one attempt) is a worker setting: `ORCH_SUBMIT_CONVERSION_START_TO_CLOSE_SECONDS` (default 120), `ORCH_SUBMIT_CHUNKING_START_TO_CLOSE_SECONDS` (120), `ORCH_CHECK_TASK_START_TO_CLOSE_SECONDS` (120), `ORCH_FETCH_OUTCOME_START_TO_CLOSE_SECONDS` (120) and `ORCH_COLLECT_OUTPUTS_START_TO_CLOSE_SECONDS` (300). Set them in the shell or in `orchestration/.env` (gitignored); a worker restart applies them to in-flight workflows too. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#request-flow-the-temporal-path) for the failure semantics.
 
 The relay's Go toolchain and dependencies come from the root `go.mod`, fetched by Bazel; a Go installed on the host is never used. After changing Go imports or `go.mod`:
 
@@ -92,16 +101,16 @@ bazel run //:gazelle                  # regenerate the go_* BUILD rules
 A third stack indexes the `.chunks.jsonl` files the chunk workflow writes: [docling-pipelines](https://github.com/docling-project/docling-pipelines) v2.1.0 with our `s3_chunks_reader` operator, embedding through its LiteLLM client against any OpenAI-compatible `/v1/embeddings` (here TEI serving `Alibaba-NLP/gte-large-en-v1.5` on the GPU) into OpenSearch. Prefect 3.8.4 records the runs and can farm a flow's batches out to a process work pool. Its databases live in the Temporal stack's Postgres.
 
 ```bash
-docker compose up -d                                            # MinIO
-docker compose -f src/orchestration/docker-compose.yml up -d    # Postgres
-bazel run //src/indexing:tarball                                # docling-pipelines image + our operators
-docker compose -f src/indexing/docker-compose.yml up -d
+docker compose -f parsing/docker-compose.yml up -d         # MinIO
+docker compose -f orchestration/docker-compose.yml up -d   # Postgres
+bazel run //ingestion/docpipe:tarball                      # docling-pipelines image + our operators
+docker compose -f ingestion/docpipe/docker-compose.yml up -d
 
-scripts/index_chunks.py --key temporal/<bucket>/<key>/chunk/<id>/<stem>.chunks.jsonl --doc-id <stable id>
-scripts/index_chunks.py --prefix temporal/ --work-pool 10        # batches of 10 documents on docpipe-worker
+ingestion/docpipe/scripts/index_chunks.py --key temporal/<bucket>/<key>/chunk/<id>/<stem>.chunks.jsonl --doc-id <stable id>
+ingestion/docpipe/scripts/index_chunks.py --prefix temporal/ --work-pool 10        # batches of 10 documents on docpipe-worker
 ```
 
-The script uploads [src/indexing/flows/index_docling_chunks.json](src/indexing/flows/index_docling_chunks.json) once, starts one job run with the files as a per-run override, and judges the run by its per-node chunk counts, since docling-pipelines reports `Completed` even when every chunk failed to index. API on `http://localhost:8090/api/v1/docs`, Prefect UI on `http://localhost:4200`, OpenSearch on `localhost:9200`, TEI on `localhost:11435`; all bound to localhost. The first `up` downloads the 1.7 GB model. See [docs/build/docling-pipelines.md](docs/build/docling-pipelines.md#running-it) for what each service does and the upstream gaps found on the way.
+The script uploads [ingestion/docpipe/flows/index_docling_chunks.json](ingestion/docpipe/flows/index_docling_chunks.json) once, starts one job run with the files as a per-run override, and judges the run by its per-node chunk counts, since docling-pipelines reports `Completed` even when every chunk failed to index. API on `http://localhost:8090/api/v1/docs`, Prefect UI on `http://localhost:4200`, OpenSearch on `localhost:9200`, TEI on `localhost:11435`; all bound to localhost. The first `up` downloads the 1.7 GB model. See [ingestion/docpipe/README.md](ingestion/docpipe/README.md#running-it) for what each service does and the upstream gaps found on the way.
 
 ## Testing
 
@@ -110,9 +119,9 @@ bazel test //...              # fast, hermetic: structure tests, Python and Go u
 bazel test //:test.docker     # patch-import check + testcontainers-driven integration/e2e, needs a real Docker daemon and a GPU
 ```
 
-The Docker-dependent suite is tagged `manual` on purpose (mirrors Artemis's own "never run per-PR, nightly or pre-deploy" principle) — it's excluded from `bazel test //...` and only runs when named explicitly, or on a nightly CI schedule. Since GitHub-hosted CI runners have no GPU, CI runs it against a CPU-only variant instead (`DOCLING_COMPOSE_CPU_OVERLAY=1`, see `tests/ci/`) — locally, against real GPU hardware, it uses the real stack unmodified.
+The Docker-dependent suite is tagged `manual` on purpose (mirrors Artemis's own "never run per-PR, nightly or pre-deploy" principle) — it's excluded from `bazel test //...` and only runs when named explicitly, or on a nightly CI schedule. Since GitHub-hosted CI runners have no GPU, CI runs it against a CPU-only variant instead (`DOCLING_COMPOSE_CPU_OVERLAY=1`, see `parsing/docker-compose.cpu.yml`) — locally, against real GPU hardware, it uses the real stack unmodified.
 
-Tests are split into `functional/` (real test code) and `structural/` (`container_structure_test` configs). `src/facade/` and `src/nginx/` keep theirs under their own `tests/`; orchestration, the docling-serve patch and the docling-pipelines image keep theirs under the top-level `tests/orchestration/`, `tests/patches/docling_serve/` and `tests/indexing/`.
+Each component keeps its tests in its own `tests/`, split into `functional/` (real test code) and `structural/` (`container_structure_test` configs). The Docker suites sit with the project they exercise: `parsing/tests/{integration,e2e}` and `orchestration/tests/system`. `//parsing:patched_image_test` checks, without Docker, that every compose file runs the patched docling-serve image and never an upstream one.
 
 ### Formatting and linting
 
@@ -125,7 +134,7 @@ bazel build --aspects=//tools/lint:linters.bzl%ruff --output_groups=rules_lint_h
     --@aspect_rules_lint//lint:fail_on_violation //...   # ruff lint, repo-wide
 ```
 
-`docker-compose.yml` is excluded from yamlfmt via `.gitattributes` (`rules-lint-ignored`) — it hand-wraps a couple of long commands across multiple lines for readability, which YAML's folded-scalar syntax treats as equivalent to one line but a formatter would happily collapse.
+Every `docker-compose.yml` is excluded from yamlfmt via `.gitattributes` (`rules-lint-ignored`) — they hand-wrap a couple of long commands across multiple lines for readability, which YAML's folded-scalar syntax treats as equivalent to one line but a formatter would happily collapse.
 
 ## CI/CD
 
@@ -136,7 +145,7 @@ bazel build --aspects=//tools/lint:linters.bzl%ruff --output_groups=rules_lint_h
 
 - Docker Compose, an NVIDIA GPU with drivers + the NVIDIA Container Toolkit, for the real stack.
 - Bazel (via `bazelisk`), for the reproducible image builds. Required for the facade, the orchestration worker and the callback relay; optional for the patched docling-serve image, which has a `Containerfile` fallback.
-- Python 3 with `httpx`, `tenacity` and `boto3` (all pinned in `requirements_lock.txt`), to run `scripts/send_pdf.py`.
+- Python 3 with `httpx`, `tenacity` and `boto3` (all pinned in `requirements_lock.txt`), to run `parsing/scripts/send_pdf.py`.
 
 ## License
 
