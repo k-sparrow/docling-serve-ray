@@ -13,7 +13,7 @@
 # orchestration's chunk workflow, but this stack never talks to it:
 #
 #   docker compose -f infra/docker-compose.yml up -d
-#   bazel run //ingestion/docpipe/src/image:tarball                      # the docpipe image
+#   bazel run //ingestion/docpipe/src/image:tarball    # the docpipe image
 #   docker compose -f ingestion/docpipe/docker-compose.yml up -d
 #
 # Postgres is this project's own (`postgres`, private): Prefect's database and
@@ -136,8 +136,8 @@ services:
       retries: 30
 
   docpipe-api:
-    # Built via `bazel run //ingestion/docpipe/src/image:tarball`: docling-pipelines v2.1.0
-    # plus our operators (s3_chunks_reader).
+    # Built via `bazel run //ingestion/docpipe/src/image:tarball`:
+    # docling-pipelines v2.1.0 plus our operators (s3_chunks_reader).
     image: docling-serve-ray-docpipe:latest
     depends_on:
       prefect-server:
