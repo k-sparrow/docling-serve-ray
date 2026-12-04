@@ -589,9 +589,7 @@ class TestTransportErrorHandling:
 
         broken_client = AsyncMock()
         broken_client.upload_fileobj.side_effect = (
-            botocore.exceptions.EndpointConnectionError(
-                endpoint_url="http://minio:9000"
-            )
+            botocore.exceptions.EndpointConnectionError(endpoint_url="http://s3:9000")
         )
         docling_client = AsyncMock(spec=httpx.AsyncClient)
 

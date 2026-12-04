@@ -9,7 +9,7 @@ e2e layer, see parsing/tests/e2e/); this layer exists to prove the facade's own
 claim-check logic against a genuinely running docling-serve, without the
 routing question e2e also covers.
 
-Two Compose projects, as deployed: infra/ (MinIO) and parsing/, brought up
+Two Compose projects, as deployed: infra/ (S3) and parsing/, brought up
 by tools/testing/compose_stack.py under this suite's own project and network
 names. parsing/tests/integration/docker-compose.override.yml publishes the
 facade, docling-serve and Redis on free host ports.
@@ -69,7 +69,7 @@ def facade_stack():
         yield {
             "facade_url": facade_url,
             "docling_url": docling_url,
-            "minio_url": stack.minio_url,
+            "s3_url": stack.s3_url,
             "redis_url": f"redis://{url('redis', 6379)}/1",
         }
 
@@ -88,13 +88,13 @@ def docling_client(facade_stack):
 
 @pytest.fixture(scope="session")
 def s3_client(facade_stack):
-    # The parsing project's MinIO user -- the same key as the facade
+    # The parsing project's S3 user -- the same key as the facade
     # container's FACADE_S3_* env in docker-compose.yml. This connects as an
     # independent client, not through the facade, so it can observe cleanup
     # from the outside.
     return boto3.client(
         "s3",
-        endpoint_url=facade_stack["minio_url"],
+        endpoint_url=facade_stack["s3_url"],
         aws_access_key_id="parsing",
         aws_secret_access_key="parsing-dev-secret",
     )

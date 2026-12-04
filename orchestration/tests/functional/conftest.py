@@ -27,7 +27,7 @@ from orchestration.worker import build_workers
 def settings() -> Settings:
     return Settings(
         docling_serve_url="http://docling.test",
-        s3_endpoint="minio:9000",
+        s3_endpoint="s3:9000",
         s3_access_key="ak",
         s3_secret_key="sk",
         output_bucket="out",

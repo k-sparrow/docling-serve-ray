@@ -17,7 +17,7 @@ name: CI
 # //tools/format:format_test (ruff/buildifier/yamlfmt/gofumpt) and
 # //:gazelle_test (Go BUILD files up to date) -- no separate steps needed.
 #
-# test-docker -- the patch-import check, the MinIO permission matrix and the
+# test-docker -- the patch-import check, the S3 permission matrix and the
 # integration/e2e/Temporal system layers (real docker compose projects
 # brought up by tools/testing/compose_stack.py, a real Docker socket).
 # These are tagged `manual` in Bazel so they stay off `bazel test

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Index docling .chunks.jsonl files from MinIO through the indexing stack.
+"""Index docling .chunks.jsonl files from S3 through the indexing stack.
 
 Drives docling-pipelines' REST API (ingestion/docpipe/docker-compose.yml) the way a
 Temporal activity would: upload the flow once, then one job run per batch of

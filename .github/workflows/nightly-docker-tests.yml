@@ -1,6 +1,6 @@
 name: Nightly Docker tests
 
-# The Docker-dependent suite: the patch-import check, the MinIO permission
+# The Docker-dependent suite: the patch-import check, the S3 permission
 # matrix, and the integration/e2e/Temporal system layers (real docker compose
 # projects brought up by tools/testing/compose_stack.py, a real Docker
 # socket). All of them are tagged `manual` in Bazel

@@ -5,7 +5,7 @@ memory for the research this follows).
 
 infra/ and parsing/ come up as deployed, as two Compose projects, through
 tools/testing/compose_stack.py: this suite's own project and network names,
-and free host ports for nginx and MinIO. Otherwise parsing/docker-compose.yml
+and free host ports for nginx and S3. Otherwise parsing/docker-compose.yml
 runs unmodified, except in CI: GitHub-hosted runners have no GPU, so
 DOCLING_COMPOSE_CPU_OVERLAY layers parsing/docker-compose.cpu.yml on top --
 same patch, same version, CPU-only image and no GPU device reservation. See
@@ -51,8 +51,8 @@ def stack_url(stack):
 
 
 @pytest.fixture(scope="session")
-def minio_url(stack):
-    return stack.minio_url
+def s3_url(stack):
+    return stack.s3_url
 
 
 @pytest.fixture(scope="session")

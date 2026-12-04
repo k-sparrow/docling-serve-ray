@@ -1,6 +1,6 @@
 {
   "flow_name": "index-docling-chunks",
-  "description": "docling-serve .chunks.jsonl in MinIO -> gte-large-en-v1.5 embeddings (LiteLLM -> TEI) -> OpenSearch. Pass the files per job run: configuration.read_chunks.keys, or .prefix.",
+  "description": "docling-serve .chunks.jsonl in S3 -> gte-large-en-v1.5 embeddings (LiteLLM -> TEI) -> OpenSearch. Pass the files per job run: configuration.read_chunks.keys, or .prefix.",
   "global_config": {
     "storage": "in-memory",
     "execute_type": "local",
@@ -12,7 +12,7 @@
       "name": "read_chunks",
       "config": {
         "bucket": "orchestration-output",
-        "endpoint_url": "http://minio:9000",
+        "endpoint_url": "http://s3:9000",
         "region": "us-east-1"
       }
     },

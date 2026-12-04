@@ -3,7 +3,7 @@
 # layer's job). The real docker-compose.yml deliberately doesn't publish
 # this -- nginx is the only intended public entrypoint in the real
 # deployment. Layered on parsing/docker-compose.yml by conftest.py (through
-# tools/testing/compose_stack.py), never used standalone. MinIO needs nothing
+# tools/testing/compose_stack.py), never used standalone. S3 needs nothing
 # here: infra publishes it on the port the suite picks.
 services:
   facade:

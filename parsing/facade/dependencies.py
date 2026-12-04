@@ -28,7 +28,7 @@ class Settings(BaseSettings):
         3600 * 24 * 7
     )  # matches docling-serve's max_document_timeout default
 
-    s3_endpoint: str = "minio:9000"
+    s3_endpoint: str = "s3:9000"
     s3_verify_ssl: bool = False
     s3_access_key: str = "parsing"
     s3_secret_key: str = "parsing-dev-secret"

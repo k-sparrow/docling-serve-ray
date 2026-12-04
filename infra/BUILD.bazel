@@ -3,7 +3,7 @@
 # -------------------------------------
 #
 
-# Shared infrastructure: MinIO and one network per consuming project. No
+# Shared infrastructure: the S3 store (RustFS) and one network per consuming project. No
 # images of its own -- see docker-compose.yml and README.md.
 exports_files(
     ["docker-compose.yml"],

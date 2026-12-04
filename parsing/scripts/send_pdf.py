@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload every PDF in a directory to MinIO, then submit a single S3-source
+"""Upload every PDF in a directory to S3, then submit a single S3-source
 batch conversion job to docling-serve, polling until it terminates.
 
 This exercises the S3Coordinates / S3Target path (`/v1/convert/source/batch`)
@@ -24,12 +24,12 @@ PDF_DIR = Path("/tmp/docling-pdfs")
 BASE_URL = "http://localhost:5001"
 TENANT_ID = "test-tenant"
 
-# This script (host) -> MinIO's published port.
-MINIO_ENDPOINT_HOST = "http://localhost:9000"
-# docling-serve's Ray cluster (ray-worker container) -> MinIO, via compose DNS.
-MINIO_ENDPOINT_INTERNAL = "minio:9000"
-MINIO_ACCESS_KEY = "parsing"
-MINIO_SECRET_KEY = "parsing-dev-secret"
+# This script (host) -> infra's S3 published port.
+S3_ENDPOINT_HOST = "http://localhost:9000"
+# docling-serve's Ray cluster (ray-worker container) -> s3, via compose DNS.
+S3_ENDPOINT_INTERNAL = "s3:9000"
+S3_ACCESS_KEY = "parsing"
+S3_SECRET_KEY = "parsing-dev-secret"
 
 INPUT_BUCKET = "parsing-input"
 OUTPUT_BUCKET = "parsing-output"
@@ -87,9 +87,9 @@ async def run() -> None:
 
     s3_client = boto3.client(
         "s3",
-        endpoint_url=MINIO_ENDPOINT_HOST,
-        aws_access_key_id=MINIO_ACCESS_KEY,
-        aws_secret_access_key=MINIO_SECRET_KEY,
+        endpoint_url=S3_ENDPOINT_HOST,
+        aws_access_key_id=S3_ACCESS_KEY,
+        aws_secret_access_key=S3_SECRET_KEY,
     )
 
     print(f"Uploading PDFs from {PDF_DIR} to s3://{INPUT_BUCKET}/{INPUT_PREFIX} ...")
@@ -100,20 +100,20 @@ async def run() -> None:
         "sources": [
             {
                 "kind": "s3",
-                "endpoint": MINIO_ENDPOINT_INTERNAL,
+                "endpoint": S3_ENDPOINT_INTERNAL,
                 "verify_ssl": False,
-                "access_key": MINIO_ACCESS_KEY,
-                "secret_key": MINIO_SECRET_KEY,
+                "access_key": S3_ACCESS_KEY,
+                "secret_key": S3_SECRET_KEY,
                 "bucket": INPUT_BUCKET,
                 "key_prefix": INPUT_PREFIX,
             }
         ],
         "target": {
             "kind": "s3",
-            "endpoint": MINIO_ENDPOINT_INTERNAL,
+            "endpoint": S3_ENDPOINT_INTERNAL,
             "verify_ssl": False,
-            "access_key": MINIO_ACCESS_KEY,
-            "secret_key": MINIO_SECRET_KEY,
+            "access_key": S3_ACCESS_KEY,
+            "secret_key": S3_SECRET_KEY,
             "bucket": OUTPUT_BUCKET,
             "key_prefix": OUTPUT_PREFIX,
         },

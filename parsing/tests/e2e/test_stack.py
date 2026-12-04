@@ -23,9 +23,9 @@ _SAMPLE_PDF = (
     / "sample.pdf"
 )
 
-# The parsing project's MinIO user (infra/README.md).
-_MINIO_ACCESS_KEY = "parsing"
-_MINIO_SECRET_KEY = "parsing-dev-secret"
+# The parsing project's S3 user (infra/README.md).
+S3_ACCESS_KEY = "parsing"
+S3_SECRET_KEY = "parsing-dev-secret"
 
 
 def test_health_passes_through_nginx_to_docling_serve(client):
@@ -60,7 +60,7 @@ def test_multipart_upload_round_trips_through_facade(client):
     assert body["document"]["md_content"]
 
 
-def test_native_source_batch_submission_is_unaffected_by_the_facade(client, minio_url):
+def test_native_source_batch_submission_is_unaffected_by_the_facade(client, s3_url):
     # Regression test for the facade's routing scope: /v1/convert/source/batch
     # is deliberately pure nginx passthrough (see docling-serve-ray-facade-design
     # in project memory) -- this proves the facade being present doesn't
@@ -68,9 +68,9 @@ def test_native_source_batch_submission_is_unaffected_by_the_facade(client, mini
     # facade never recorded.
     s3 = boto3.client(
         "s3",
-        endpoint_url=minio_url,
-        aws_access_key_id=_MINIO_ACCESS_KEY,
-        aws_secret_access_key=_MINIO_SECRET_KEY,
+        endpoint_url=s3_url,
+        aws_access_key_id=S3_ACCESS_KEY,
+        aws_secret_access_key=S3_SECRET_KEY,
     )
     request_id = uuid.uuid4().hex
     input_prefix = f"e2e-native/{request_id}/"
@@ -86,20 +86,20 @@ def test_native_source_batch_submission_is_unaffected_by_the_facade(client, mini
             "sources": [
                 {
                     "kind": "s3",
-                    "endpoint": "minio:9000",
+                    "endpoint": "s3:9000",
                     "verify_ssl": False,
-                    "access_key": _MINIO_ACCESS_KEY,
-                    "secret_key": _MINIO_SECRET_KEY,
+                    "access_key": S3_ACCESS_KEY,
+                    "secret_key": S3_SECRET_KEY,
                     "bucket": "parsing-input",
                     "key_prefix": input_prefix,
                 }
             ],
             "target": {
                 "kind": "s3",
-                "endpoint": "minio:9000",
+                "endpoint": "s3:9000",
                 "verify_ssl": False,
-                "access_key": _MINIO_ACCESS_KEY,
-                "secret_key": _MINIO_SECRET_KEY,
+                "access_key": S3_ACCESS_KEY,
+                "secret_key": S3_SECRET_KEY,
                 "bucket": "parsing-output",
                 "key_prefix": f"e2e-native/{request_id}/",
             },

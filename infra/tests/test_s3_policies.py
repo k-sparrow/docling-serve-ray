@@ -1,4 +1,4 @@
-"""infra's MinIO users can do what infra/README.md says, and nothing more.
+"""infra's S3 users can do what infra/README.md says, and nothing more.
 
 Brings up infra alone (tools/testing/compose_stack.py) and acts as each
 project's user, the way that project's s3-init and services do.
@@ -29,7 +29,7 @@ def s3():
         def client(user: str):
             return boto3.client(
                 "s3",
-                endpoint_url=stack.minio_url,
+                endpoint_url=stack.s3_url,
                 aws_access_key_id=user,
                 aws_secret_access_key=SECRETS[user],
                 region_name="us-east-1",

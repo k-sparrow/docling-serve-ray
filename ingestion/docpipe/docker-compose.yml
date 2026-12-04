@@ -1,15 +1,15 @@
 # Indexing stack (proof of concept): docling-pipelines, with our custom
 # operators, indexing the .chunks.jsonl files the Temporal chunk workflow
-# writes to MinIO (orchestration-output, under temporal/):
+# writes to infra's S3 store (orchestration-output, under temporal/):
 #
-#   s3_chunks_reader (MinIO) -> embeddings (LiteLLM -> TEI) -> vectordb (OpenSearch)
+#   s3_chunks_reader (S3) -> embeddings (LiteLLM -> TEI) -> vectordb (OpenSearch)
 #
 # The embeddings node reaches its model through docling-pipelines' LiteLLM
 # client and an OpenAI-compatible /v1/embeddings endpoint. Here that endpoint
 # is the `tei` service; pointing a flow's `api_base` at any other
 # OpenAI-compatible server (vLLM, a hosted API) needs no change to this file.
 #
-# Needs only infra running (MinIO); the chunks themselves come from
+# Needs only infra running (S3); the chunks themselves come from
 # orchestration's chunk workflow, but this stack never talks to it:
 #
 #   docker compose -f infra/docker-compose.yml up -d
@@ -26,7 +26,7 @@
 name: ingestion
 
 # Development defaults; override outside local development. The S3 secret
-# must match infra's for this project's MinIO user (see infra/README.md).
+# must match infra's for this project's S3 user (see infra/README.md).
 x-postgres-password: &postgres-password ${INGESTION_POSTGRES_PASSWORD:-postgres}
 x-docpipe-db-password: &docpipe-db-password ${DOCPIPE_DB_PASSWORD:-docpipe}
 x-prefect-db-password: &prefect-db-password ${PREFECT_DB_PASSWORD:-prefect}
@@ -54,11 +54,11 @@ x-docpipe-env: &docpipe-env
   DOCPIPE_POSTGRES_USER: docpipe
   DOCPIPE_POSTGRES_PASSWORD: *docpipe-db-password
   # s3_chunks_reader falls back to boto3's default chain when a flow carries no
-  # credentials, so flows don't have to. This project's MinIO user: read-only
+  # credentials, so flows don't have to. This project's S3 user: read-only
   # on orchestration-output/temporal/.
   AWS_ACCESS_KEY_ID: ingestion
   AWS_SECRET_ACCESS_KEY: *s3-secret
-  AWS_ENDPOINT_URL: http://minio:9000
+  AWS_ENDPOINT_URL: http://s3:9000
   AWS_REGION: us-east-1
   # LiteLLM's OpenAI client won't start without a key; TEI ignores it.
   OPENAI_API_KEY: unused
@@ -249,7 +249,7 @@ services:
 
 networks:
   infra:
-    # infra/'s network for this project: MinIO, and nothing of the other
+    # infra/'s network for this project: the S3 store, and nothing of the other
     # projects.
     external: true
     name: ${INFRA_NETWORK_PREFIX:-infra}-ingestion

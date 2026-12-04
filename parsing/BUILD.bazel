@@ -6,7 +6,7 @@
 load("//tools/testing:pytest.bzl", py_test = "pytest_test")
 
 # The parsing stack: Redis, Ray, the patched docling-serve, the facade and
-# nginx (MinIO is infra's). docker-compose.yml is read by
+# nginx (the S3 store is infra's). docker-compose.yml is read by
 # parsing/tests/{integration,e2e}, orchestration/tests/system and
 # //infra/tests:topology_test; the CPU overlay (opt-in via
 # DOCLING_COMPOSE_CPU_OVERLAY) swaps in the patched image's -cpu variant for

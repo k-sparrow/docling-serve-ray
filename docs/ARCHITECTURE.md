@@ -105,7 +105,7 @@ flowchart TB
 
     subgraph storage[Storage]
         redis[("Redis<br/>task queue, AOF")]
-        minio[("MinIO / S3 (infra project)<br/>parsing-*, orchestration-* buckets")]
+        s3[("S3: RustFS (infra project)<br/>parsing-*, orchestration-* buckets")]
     end
 
     subgraph orch[Durable orchestration: orchestration, separate compose]
@@ -120,7 +120,7 @@ flowchart TB
     temporal --- pg
     worker -- "poll task queues" --> temporal
     worker -- "convert/source/batch (serial, with callback),<br/>safety status/poll, result" --> docling
-    worker -- "list outputs" --> minio
+    worker -- "list outputs" --> s3
     rayworker -- "task_completed callback" --> relay
     relay -- "signal workflow" --> temporal
 
@@ -128,13 +128,13 @@ flowchart TB
     nginx -- "the two upload routes<br/>plus the result route" --> facade
     nginx -- "everything else, incl.<br/>convert source batch" --> docling
 
-    facade -- "upload input /<br/>fetch output /<br/>cleanup" --> minio
+    facade -- "upload input /<br/>fetch output /<br/>cleanup" --> s3
     facade -- "convert/source/batch<br/>status/poll, result" --> docling
 
     docling -- "ray:// client" --> rayhead
     rayhead --> rayworker
     docling -- "enqueue task" --> redis
-    rayworker -- "fetch source /<br/>write output" --> minio
+    rayworker -- "fetch source /<br/>write output" --> s3
 ```
 
 ### Components
@@ -163,9 +163,9 @@ flowchart TB
   `TaskRecord`s (DB 1, key prefix `facade:task:*`, `SET ... EX <ttl>`, not
   `RPUSH`). Its clients are docling-serve and the Ray actors on ray-worker,
   never ray-head.
-- **MinIO / S3** — the one shared service, run by the `infra/` project
-  (Chainguard's from-source image — MinIO's own images are no longer
-  publicly pullable). One user per project, each owning its `<project>-*`
+- **S3 (RustFS)** — the one shared service, run by the `infra/` project
+  as `s3:9000` (RustFS 1.0.7, Apache-2.0; it replaced MinIO, which is
+  archived upstream). One user per project, each owning its `<project>-*`
   buckets: the facade uses `parsing-input`/`parsing-output`, the Temporal
   path `orchestration-input`/`orchestration-output`, and ingestion may only
   read `orchestration-output/temporal/`. Real deployments would point
@@ -246,7 +246,7 @@ sequenceDiagram
     participant WM as worker: docling queue
     participant D as docling-serve + Ray
     participant R as callback relay
-    participant S3 as MinIO
+    participant S3 as S3 (RustFS)
 
     CLI->>T: start workflow id convert:{bucket}/{key}
     Note over CLI,T: already running? rejected, not converted twice
@@ -381,7 +381,7 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
 - **`bazel test //:test.docker`** — the patch-import check (proves the Ray
   pickling fix is actually the code that gets *imported* at runtime, not
   just present in the tarball — a real, distinct failure mode from a plain
-  structure test), the MinIO permission matrix (`infra/tests`), and the
+  structure test), the S3 permission matrix (`infra/tests`), and the
   integration, e2e and Temporal system layers (real `docker compose`
   projects brought up in dependency order by
   `tools/testing/compose_stack.py`, each suite under its own project names,
@@ -466,7 +466,7 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   [ingestion/docpipe/README.md](../ingestion/docpipe/README.md) for the build tree
   and what each target does.
 - **Projects and bring-up order** — four Compose projects joined only by
-  external networks: `infra` (MinIO) first, then `parsing`, then
+  external networks: `infra` (S3) first, then `parsing`, then
   `orchestration`; `ingestion` needs only `infra`. A project started before
   the one owning its networks fails at once (`network ... not found`). See
   [infra/README.md](../infra/README.md).
@@ -491,7 +491,7 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
 - **`docker compose -f parsing/docker-compose.yml up`** — brings up the parsing stack against the locally
   loaded/built images, after infra: Redis, ray-head/ray-worker,
   `docling-serve`, `facade`, `nginx`. Only `nginx` (`5001`) publishes a host
-  port; MinIO's (`9000`/`9001`, localhost only, for direct S3-source-batch
+  port; S3's (`9000`/`9001`, localhost only, for direct S3-source-batch
   uploads bypassing the facade — see `parsing/scripts/send_pdf.py`) is
   infra's. Everything else is reachable only over the Compose networks.
 - **CI/CD** (`.github/workflows/`):

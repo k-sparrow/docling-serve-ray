@@ -38,15 +38,15 @@ OWNER = {
 # Shared network -> project -> its services on it.
 EXPECTED = {
     "infra-parsing": {
-        "infra": {"minio"},
+        "infra": {"s3"},
         "parsing": {"s3-init", "ray-worker", "facade"},
     },
     "infra-orchestration": {
-        "infra": {"minio"},
+        "infra": {"s3"},
         "orchestration": {"s3-init", "worker"},
     },
     "infra-ingestion": {
-        "infra": {"minio"},
+        "infra": {"s3"},
         "ingestion": {"docpipe-api", "docpipe-worker"},
     },
     "parsing-api": {
@@ -141,7 +141,7 @@ def test_no_service_sees_one_name_from_two_projects():
     # A container on several networks resolves a service name on any of them:
     # the same name from two projects would be ambiguous. Infra's own services
     # are exempt: they sit on every consumer's network but only accept
-    # connections, never resolve a consumer (MinIO sees each project's
+    # connections, never resolve a consumer (s3 sees each project's
     # `s3-init`, harmlessly).
     members = {project: memberships(project) for project in COMPOSE}
     on_network: dict[str, list[tuple[str, str]]] = defaultdict(list)

@@ -1,5 +1,5 @@
 """Three real Compose projects, wired the way they're deployed: infra/
-(MinIO), parsing's conversion backend (Redis, Ray, docling-serve -- no
+(S3), parsing's conversion backend (Redis, Ray, docling-serve -- no
 facade/nginx, the orchestration path doesn't use them) and orchestration's
 Temporal stack, whose worker and callback relay join parsing's `parsing-api`
 network and infra's network for orchestration.
@@ -208,11 +208,11 @@ async def temporal_client(stacks) -> Client:
 
 @pytest.fixture(scope="session")
 def s3(stacks):
-    # The orchestration project's MinIO user -- the same key as the worker's
+    # The orchestration project's S3 user -- the same key as the worker's
     # ORCH_S3_* env in orchestration/docker-compose.yml.
     return boto3.client(
         "s3",
-        endpoint_url=stacks["stack"].minio_url,
+        endpoint_url=stacks["stack"].s3_url,
         aws_access_key_id="orchestration",
         aws_secret_access_key="orchestration-dev-secret",
     )

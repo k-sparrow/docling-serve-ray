@@ -1,5 +1,6 @@
 # The parsing stack: the patched docling-serve on a Ray cluster, the facade and
-# nginx, plus Redis, which only this project uses. MinIO comes from infra/.
+# nginx, plus Redis, which only this project uses. The S3 store comes from
+# infra/.
 #
 # Bring-up order: infra first (this stack joins its network as external),
 # then this one, then orchestration (it joins this stack's `parsing-api`):
@@ -8,27 +9,32 @@
 #   docker compose -f parsing/docker-compose.yml up -d
 name: parsing
 
-x-minio-image: &minio-image cgr.dev/chainguard/minio@sha256:73297936408b731668ca0e835ac9add1a35cb6026a125c2f0cd476d9ef48222c
+# Infra's S3 image, for its bundled `rc` CLI.
+x-s3-image: &s3-image rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
 
-# This project's MinIO user (see infra/README.md). Development default;
+# This project's S3 user (see infra/README.md). Development default;
 # override outside local development, together with infra's.
 x-s3-secret: &s3-secret ${PARSING_S3_SECRET_KEY:-parsing-dev-secret}
 
 services:
   s3-init:
-    # One-shot: creates this project's buckets with its own MinIO key. Same
-    # image as infra's MinIO, for its bundled mc. Retries while MinIO isn't
-    # reachable yet: it lives in another Compose project, so no depends_on.
-    image: *minio-image
+    # One-shot: creates this project's buckets with its own S3 key. Retries
+    # while s3 isn't reachable yet: it lives in another Compose project, so
+    # no depends_on.
+    image: *s3-image
     environment:
-      MC_HOST_s3: http://parsing:${PARSING_S3_SECRET_KEY:-parsing-dev-secret}@minio:9000
+      S3_SECRET_KEY: *s3-secret
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        # `rc alias set` checks the server is reachable and saves nothing
+        # otherwise, so it retries with the rest.
         n=0
-        until mc mb --ignore-existing s3/parsing-input s3/parsing-output; do
+        until rc alias set s3 http://s3:9000 parsing "$$S3_SECRET_KEY" --bucket-lookup path -q &&
+              rc bucket create s3/parsing-input --ignore-existing -q &&
+              rc bucket create s3/parsing-output --ignore-existing -q; do
           n=$$((n + 1))
-          [ "$$n" -lt 30 ] || { echo "MinIO unreachable; is infra up?"; exit 1; }
+          [ "$$n" -lt 30 ] || { echo "s3 unreachable; is infra up?"; exit 1; }
           sleep 2
         done
     networks:
@@ -82,10 +88,10 @@ services:
       NVIDIA_VISIBLE_DEVICES: "all"
       RAY_LOG_TO_STDERR: "1"
       RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES: "1"
-      AWS_CONFIG_FILE: /opt/app-root/src/.aws-minio-config
+      AWS_CONFIG_FILE: /opt/app-root/src/.aws-s3-config
       AWS_SDK_LOAD_CONFIG: "1"
     volumes:
-      - ./aws-minio-config:/opt/app-root/src/.aws-minio-config:ro
+      - ./aws-s3-config:/opt/app-root/src/.aws-s3-config:ro
     deploy:
       resources:
         reservations:
@@ -108,7 +114,7 @@ services:
     image: docling-serve-ray-patched:v1.36.0-bazel
     # No published host port: nginx is the public entrypoint (see the `nginx`
     # service below), and orchestration's worker calls it over `parsing-api`.
-    # Not on infra's network: it never talks to MinIO itself (measured); the
+    # Not on infra's network: it never talks to s3 itself (measured); the
     # Ray actors on ray-worker do.
     environment:
       NVIDIA_VISIBLE_DEVICES: "all"
@@ -190,7 +196,7 @@ services:
     environment:
       FACADE_DOCLING_SERVE_URL: "http://docling-serve:5001"
       FACADE_REDIS_URL: "redis://redis:6379/1"
-      FACADE_S3_ENDPOINT: "minio:9000"
+      FACADE_S3_ENDPOINT: "s3:9000"
       FACADE_S3_VERIFY_SSL: "false"
       FACADE_S3_ACCESS_KEY: "parsing"
       FACADE_S3_SECRET_KEY: *s3-secret
@@ -228,7 +234,7 @@ services:
 
 networks:
   infra:
-    # infra/'s network for this project: MinIO, and nothing of the other
+    # infra/'s network for this project: the S3 store, and nothing of the other
     # projects.
     external: true
     name: ${INFRA_NETWORK_PREFIX:-infra}-parsing

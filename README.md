@@ -1,6 +1,6 @@
 # docling-serve-ray
 
-A GPU-accelerated [docling-serve](https://github.com/docling-project/docling-serve) deployment backed by [Ray Serve](https://docs.ray.io/en/latest/serve/index.html), with S3/MinIO-source batch conversion, a claim-check facade fixing a real architectural gap in the multipart upload path, and a reproducible Bazel/rules_oci image build for the whole stack.
+A GPU-accelerated [docling-serve](https://github.com/docling-project/docling-serve) deployment backed by [Ray Serve](https://docs.ray.io/en/latest/serve/index.html), with S3-source batch conversion, a claim-check facade fixing a real architectural gap in the multipart upload path, and a reproducible Bazel/rules_oci image build for the whole stack.
 
 ## Architecture
 
@@ -19,13 +19,13 @@ The repo holds four projects, each its own Compose project with its own `docker-
 
 | Directory | What it is |
 |---|---|
-| [`infra/`](infra/) | What the projects share: MinIO, one MinIO user per project, and one network per project to reach it. See its [connection contract](infra/README.md) |
+| [`infra/`](infra/) | What the projects share: an S3 store (RustFS), one S3 user per project, and one network per project to reach it. See its [connection contract](infra/README.md) |
 | [`parsing/`](parsing/) | Document parsing: the patched docling-serve on Ray, the claim-check facade and nginx, with their own Redis |
 | [`orchestration/`](orchestration/) | Temporal workflows that drive parsing, the Go callback relay, and Temporal's own Postgres |
 | [`ingestion/docpipe/`](ingestion/docpipe/) | docling-pipelines indexing the chunks into OpenSearch, with its own Postgres (proof of concept) |
 | [`tools/`](tools/) | format, lint, platforms and test helpers shared by all of them |
 
-Each project reaches another only through a shared network: infra's network for that project (MinIO), and parsing's `parsing-api`, which orchestration joins to call docling-serve and receive its callbacks. Databases stay on their own project's network. Bring the stacks up in dependency order, infra first; a project started too early fails with `network ... declared as external, but could not be found`.
+Each project reaches another only through a shared network: infra's network for that project (S3), and parsing's `parsing-api`, which orchestration joins to call docling-serve and receive its callbacks. Databases stay on their own project's network. Bring the stacks up in dependency order, infra first; a project started too early fails with `network ... declared as external, but could not be found`.
 
 - **`parsing/docker-compose.yml`** — the parsing stack: Redis, a Ray head/worker pair, `docling-serve` (`ray` engine, GPU passthrough, PDF page-slice fan-out tuned for a single-GPU VRAM budget), the `facade`, and `nginx` in front of both.
 - **`parsing/facade/`** — the claim-check facade (FastAPI: `main.py`/`service.py`/`dependencies.py`/`utils.py`/`schemas.py`). Streams uploads to S3 via `aioboto3` instead of buffering them in memory, so peak RAM per upload is bounded by the client's part size, not file size.
@@ -35,7 +35,7 @@ Each project reaches another only through a shared network: infra's network for 
 - **`MODULE.bazel`** plus each component's own `BUILD.bazel` — reproducible Bazel/rules_oci builds for all five images, pinned to their upstream bases by digest. The patched docling-serve also has a `Containerfile` as a plain-`docker build` fallback; the facade, the orchestration worker and the callback relay are built by Bazel only.
 - **`orchestration/`** — durable conversion and chunking with Temporal: one `ConvertDocumentWorkflow` per document already in S3, and a `ChunkDocumentWorkflow` that chunks a finished conversion without re-running it, submitted serially to docling-serve, sleeping until docling calls back, surviving worker/server restarts without re-converting. Its own `docker-compose.yml` (Temporal + Postgres + UI + worker + callback relay). See [Durable conversion with Temporal](#durable-conversion-with-temporal).
 - **`orchestration/callback_relay/`** — a small Go service that receives docling-serve's task-completion callbacks and signals the workflow waiting on each task. Built with rules_go/gazelle and rules_oci onto `distroless/static`, following rules_oci's Go guide.
-- **`parsing/scripts/send_pdf.py`** — exercises the S3-source batch path end-to-end: uploads every PDF in a local directory to MinIO (`parsing-input`, as the parsing project's MinIO user), submits a `/v1/convert/source/batch` job through nginx, polls until it terminates, and lists the converted output objects.
+- **`parsing/scripts/send_pdf.py`** — exercises the S3-source batch path end-to-end: uploads every PDF in a local directory to S3 (`parsing-input`, as the parsing project's S3 user), submits a `/v1/convert/source/batch` job through nginx, polls until it terminates, and lists the converted output objects.
 
 ## Quickstart
 
@@ -43,7 +43,7 @@ Each project reaches another only through a shared network: infra's network for 
 # Build and load all five images (patched docling-serve, facade, nginx, orchestration worker, callback relay)
 bazel run //:load.all
 
-docker compose -f infra/docker-compose.yml up -d     # MinIO, first
+docker compose -f infra/docker-compose.yml up -d     # S3 (RustFS), first
 docker compose -f parsing/docker-compose.yml up
 ```
 
@@ -57,7 +57,7 @@ Or hit the facade's own multipart endpoint directly (through nginx, at `http://l
 
 Pre-built images are also published to GHCR on every merge to `main`: `ghcr.io/k-sparrow/docling-serve-ray-{patched,facade,nginx,orchestration,callback-relay}:latest`.
 
-**Upgrading from the single-stack layout:** the Compose projects are now `infra`, `parsing`, `orchestration` and `ingestion` (they were `docling-serve-ray`, `docling-temporal` and `docling-indexing`), so they start on fresh volumes, and the buckets are now per project (`parsing-*`, `orchestration-*`; they were `docling-input`/`docling-output`). The old volumes are left untouched; remove them once nothing in them is needed (`docker volume ls`). To skip re-downloading TEI's 1.7 GB model, seed the new volume from the old one before the first `up` of ingestion:
+**Upgrading from the single-stack layout:** the Compose projects are now `infra`, `parsing`, `orchestration` and `ingestion` (they were `docling-serve-ray`, `docling-temporal` and `docling-indexing`), so they start on fresh volumes, the buckets are now per project (`parsing-*`, `orchestration-*`; they were `docling-input`/`docling-output`), and the S3 store is now RustFS at `s3:9000` (it was MinIO at `minio:9000`; objects are not migrated). The old volumes are left untouched; remove them once nothing in them is needed (`docker volume ls`). To skip re-downloading TEI's 1.7 GB model, seed the new volume from the old one before the first `up` of ingestion:
 
 ```bash
 docker run --rm -v docling-indexing_tei-models:/old:ro -v ingestion_tei-models:/new \
@@ -81,7 +81,7 @@ docker compose -f orchestration/docker-compose.yml up -d
 bazel run //orchestration:start -- convert --prefix incoming/ --wait
 ```
 
-Inputs go into `orchestration-input` (upload them with the orchestration project's MinIO user, see [infra/README.md](infra/README.md)); outputs land under `orchestration-output/temporal/{bucket}/{key}/convert/`.
+Inputs go into `orchestration-input` (upload them with the orchestration project's S3 user, see [infra/README.md](infra/README.md)); outputs land under `orchestration-output/temporal/{bucket}/{key}/convert/`.
 
 Chunk the converted documents (it chunks each object's existing DoclingDocument JSON, skipping objects not converted yet):
 
@@ -101,10 +101,10 @@ bazel run //:gazelle                  # regenerate the go_* BUILD rules
 
 ## Indexing with docling-pipelines (proof of concept)
 
-A third stack indexes the `.chunks.jsonl` files the chunk workflow writes: [docling-pipelines](https://github.com/docling-project/docling-pipelines) v2.1.0 with our `s3_chunks_reader` operator, embedding through its LiteLLM client against any OpenAI-compatible `/v1/embeddings` (here TEI serving `Alibaba-NLP/gte-large-en-v1.5` on the GPU) into OpenSearch. Prefect 3.8.4 records the runs and can farm a flow's batches out to a process work pool. Its databases are in the project's own Postgres, and it reads the chunks with a MinIO user that may only read `orchestration-output/temporal/`.
+A third stack indexes the `.chunks.jsonl` files the chunk workflow writes: [docling-pipelines](https://github.com/docling-project/docling-pipelines) v2.1.0 with our `s3_chunks_reader` operator, embedding through its LiteLLM client against any OpenAI-compatible `/v1/embeddings` (here TEI serving `Alibaba-NLP/gte-large-en-v1.5` on the GPU) into OpenSearch. Prefect 3.8.4 records the runs and can farm a flow's batches out to a process work pool. Its databases are in the project's own Postgres, and it reads the chunks with an S3 user that may only read `orchestration-output/temporal/`.
 
 ```bash
-docker compose -f infra/docker-compose.yml up -d           # MinIO; the only stack this one needs
+docker compose -f infra/docker-compose.yml up -d           # S3; the only stack this one needs
 bazel run //ingestion/docpipe:tarball                      # docling-pipelines image + our operators
 docker compose -f ingestion/docpipe/docker-compose.yml up -d
 
@@ -118,7 +118,7 @@ The script uploads [ingestion/docpipe/flows/index_docling_chunks.json](ingestion
 
 ```bash
 bazel test //...              # fast, hermetic: structure tests, Python and Go unit suites, format and gazelle checks
-bazel test //:test.docker     # patch-import check, MinIO permissions, integration/e2e/Temporal system suites; needs a real Docker daemon and a GPU
+bazel test //:test.docker     # patch-import check, S3 permissions, integration/e2e/Temporal system suites; needs a real Docker daemon and a GPU
 ```
 
 The Docker suites bring the projects up through [`tools/testing/compose_stack.py`](tools/testing/compose_stack.py): plain `docker compose -p` per project, in dependency order, each suite under its own project names, network names and free host ports, so a suite never collides with another or with a dev stack that's already up.

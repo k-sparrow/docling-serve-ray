@@ -33,7 +33,7 @@ ORCHESTRATION_FILES = ["orchestration/docker-compose.yml"]
 def parsing_files(*overlays: str) -> list[str]:
     """parsing/docker-compose.yml, the CPU overlay when the environment asks
     for it, then `overlays`. The base file must come first: Compose resolves
-    relative paths (./aws-minio-config) against it."""
+    relative paths (./aws-s3-config) against it."""
     files = ["parsing/docker-compose.yml"]
     if os.environ.get("DOCLING_COMPOSE_CPU_OVERLAY"):
         files.append("parsing/docker-compose.cpu.yml")
@@ -106,8 +106,8 @@ class Stack:
         self.env = {
             "INFRA_NETWORK_PREFIX": f"{suite}-infra",
             "PARSING_API_NETWORK": f"{suite}-parsing-api",
-            "MINIO_HOST_PORT": str(free_port()),
-            "MINIO_CONSOLE_HOST_PORT": str(free_port()),
+            "S3_HOST_PORT": str(free_port()),
+            "S3_CONSOLE_HOST_PORT": str(free_port()),
         }
         self._started: list[tuple[str, list[str]]] = []
 
@@ -118,8 +118,8 @@ class Stack:
         return f"{self.project(key)}-{service}-1"
 
     @property
-    def minio_url(self) -> str:
-        return f"http://localhost:{self.env['MINIO_HOST_PORT']}"
+    def s3_url(self) -> str:
+        return f"http://localhost:{self.env['S3_HOST_PORT']}"
 
     def compose(self, key: str, files: list[str], *args: str, env=None) -> None:
         cmd = ["docker", "compose", "-p", self.project(key)]
@@ -153,7 +153,7 @@ class Stack:
             wait_healthy(self.container(key, service), timeout=timeout)
 
     def up_infra(self) -> None:
-        self.up("infra", INFRA_FILES, healthy=["minio"], completed=["minio-init"])
+        self.up("infra", INFRA_FILES, healthy=["s3"], completed=["s3-iam"])
 
     def down(self) -> None:
         # Reverse order: a project's external networks belong to the ones

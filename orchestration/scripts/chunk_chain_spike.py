@@ -15,7 +15,7 @@ docling-serve's chunk endpoints accept only inline (base64) or HTTP sources
       -> chunks
 
 docling-core's SSRF guard rejects any URL resolving to a private address
-unless DOCLINGCORE_ALLOWED_PRIVATE_IPS allowlists it -- and the MinIO URL
+unless DOCLINGCORE_ALLOWED_PRIVATE_IPS allowlists it -- and the S3 URL
 always does (compose network). The fetch happens on ray-worker, so that's
 where the allowlist must be set. Run once without the allowlist (expect the
 document to fail with "URL is not allowed") and once with it.
@@ -44,8 +44,8 @@ import boto3
 import httpx
 
 DOCLING = "http://localhost:5001"  # through nginx; chunk routes pass through
-S3_HOST = "http://localhost:9000"  # this script -> MinIO
-S3_INTERNAL = "http://minio:9000"  # Ray workers -> MinIO (what gets signed)
+S3_HOST = "http://localhost:9000"  # this script -> s3
+S3_INTERNAL = "http://s3:9000"  # Ray workers -> s3 (what gets signed)
 CREDS = {
     "aws_access_key_id": "orchestration",
     "aws_secret_access_key": "orchestration-dev-secret",
@@ -73,7 +73,7 @@ def main() -> int:
         "convert_options": {"from_formats": ["json_docling"]},
         "target": {
             "kind": "s3",
-            "endpoint": "minio:9000",
+            "endpoint": "s3:9000",
             "verify_ssl": False,
             "access_key": CREDS["aws_access_key_id"],
             "secret_key": CREDS["aws_secret_access_key"],

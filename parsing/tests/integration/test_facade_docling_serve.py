@@ -170,7 +170,7 @@ def test_result_delivery_cleans_up_s3_and_redis_after_fetch(
 ):
     # Proves the cleanup FastAPI background task (facade.service.
     # _cleanup_task_storage, scheduled in resolve_result) actually runs
-    # against real MinIO/Redis, not just the in-memory fakes the unit
+    # against real S3/Redis, not just the in-memory fakes the unit
     # suite exercises -- connects to both independently of the facade so
     # it's observing the effect from the outside, the same way any other
     # client of this infrastructure would.

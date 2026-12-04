@@ -283,7 +283,7 @@ the image as an indexing service for the chunk workflow's output (README:
 "Indexing with docling-pipelines"):
 
 ```
-.chunks.jsonl in MinIO ─► s3_chunks_reader ─► embeddings (LiteLLM ─► TEI /v1/embeddings) ─► vectordb (OpenSearch)
+.chunks.jsonl in S3 ─► s3_chunks_reader ─► embeddings (LiteLLM ─► TEI /v1/embeddings) ─► vectordb (OpenSearch)
 ```
 
 | Service | What it is |
@@ -304,7 +304,7 @@ without it.
   see the same runs. The connection comes from `DOCPIPE_POSTGRES_*`.
 - Run reports and flow snapshots have no Postgres backend in v2.1.0, so they
   stay on `/data`.
-- MinIO credentials reach the operator through boto3's environment chain, so
+- S3 credentials reach the operator through boto3's environment chain, so
   flows carry none.
 
 **The flow.** [flows/index_docling_chunks.json](../../ingestion/docpipe/flows/index_docling_chunks.json)

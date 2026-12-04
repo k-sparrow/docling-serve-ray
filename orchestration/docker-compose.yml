@@ -6,7 +6,7 @@
 # to this project.
 #
 # Bring infra and parsing up FIRST: the worker joins infra's network for
-# this project to reach minio:9000, and both the worker and the callback
+# this project to reach s3:9000, and both the worker and the callback
 # relay join parsing's `parsing-api` (docling-serve:5001 one way, docling's
 # Ray workers calling callback-relay:8080 the other).
 #
@@ -22,13 +22,14 @@
 # split Temporal's own reference compose (temporalio/samples-server) uses.
 name: orchestration
 
-x-minio-image: &minio-image cgr.dev/chainguard/minio@sha256:73297936408b731668ca0e835ac9add1a35cb6026a125c2f0cd476d9ef48222c
+# Infra's S3 image, for its bundled `rc` CLI.
+x-s3-image: &s3-image rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
 
 # Shared secret on every docling callback, checked by the relay. Override
 # CALLBACK_TOKEN outside local development.
 x-callback-token: &callback-token ${CALLBACK_TOKEN:-dev-callback-token}
 
-# This project's MinIO user (see infra/README.md). Development default;
+# This project's S3 user (see infra/README.md). Development default;
 # override outside local development, together with infra's.
 x-s3-secret: &s3-secret ${ORCHESTRATION_S3_SECRET_KEY:-orchestration-dev-secret}
 
@@ -56,19 +57,23 @@ services:
       retries: 30
 
   s3-init:
-    # One-shot: creates this project's buckets with its own MinIO key. Same
-    # image as infra's MinIO, for its bundled mc. Retries while MinIO isn't
-    # reachable yet: it lives in another Compose project, so no depends_on.
-    image: *minio-image
+    # One-shot: creates this project's buckets with its own S3 key. Retries
+    # while s3 isn't reachable yet: it lives in another Compose project, so
+    # no depends_on.
+    image: *s3-image
     environment:
-      MC_HOST_s3: http://orchestration:${ORCHESTRATION_S3_SECRET_KEY:-orchestration-dev-secret}@minio:9000
+      S3_SECRET_KEY: *s3-secret
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        # `rc alias set` checks the server is reachable and saves nothing
+        # otherwise, so it retries with the rest.
         n=0
-        until mc mb --ignore-existing s3/orchestration-input s3/orchestration-output; do
+        until rc alias set s3 http://s3:9000 orchestration "$$S3_SECRET_KEY" --bucket-lookup path -q &&
+              rc bucket create s3/orchestration-input --ignore-existing -q &&
+              rc bucket create s3/orchestration-output --ignore-existing -q; do
           n=$$((n + 1))
-          [ "$$n" -lt 30 ] || { echo "MinIO unreachable; is infra up?"; exit 1; }
+          [ "$$n" -lt 30 ] || { echo "s3 unreachable; is infra up?"; exit 1; }
           sleep 2
         done
     networks:
@@ -205,8 +210,8 @@ services:
     environment:
       ORCH_TEMPORAL_ADDRESS: temporal:7233
       ORCH_DOCLING_SERVE_URL: http://docling-serve:5001
-      ORCH_S3_ENDPOINT: minio:9000
-      ORCH_S3_ENDPOINT_URL: http://minio:9000
+      ORCH_S3_ENDPOINT: s3:9000
+      ORCH_S3_ENDPOINT_URL: http://s3:9000
       ORCH_S3_ACCESS_KEY: orchestration
       ORCH_S3_SECRET_KEY: *s3-secret
       # The address docling's Ray workers (not this worker) call back on.
@@ -222,7 +227,7 @@ services:
       ORCH_CHECK_TASK_START_TO_CLOSE_SECONDS:
       ORCH_FETCH_OUTCOME_START_TO_CLOSE_SECONDS:
       ORCH_COLLECT_OUTPUTS_START_TO_CLOSE_SECONDS:
-    # infra: MinIO (listing a conversion's outputs). parsing-api:
+    # infra: s3 (listing a conversion's outputs). parsing-api:
     # docling-serve.
     networks:
       - default
@@ -231,7 +236,7 @@ services:
 
 networks:
   infra:
-    # infra/'s network for this project: MinIO, and nothing of the other
+    # infra/'s network for this project: the S3 store, and nothing of the other
     # projects.
     external: true
     name: ${INFRA_NETWORK_PREFIX:-infra}-orchestration

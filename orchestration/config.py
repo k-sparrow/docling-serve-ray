@@ -1,7 +1,7 @@
 """Worker and starter settings.
 
 Everything a workflow run needs that is either environment-specific (where
-docling-serve, MinIO and Temporal live, how long activities may take) or
+docling-serve, S3 and Temporal live, how long activities may take) or
 secret (S3 credentials) comes from here, read by activities, the workflow's
 activity timeouts and the starter -- never passed as workflow input.
 Workflow inputs end up in Temporal's event history (Postgres, the UI, `temporal
@@ -45,7 +45,7 @@ class Settings(BaseSettings):
 
     # How docling-serve's Ray workers reach S3 (compose DNS) -- goes into the
     # S3 coordinates of every submit request.
-    s3_endpoint: str = "minio:9000"
+    s3_endpoint: str = "s3:9000"
     s3_verify_ssl: bool = False
     # How this process reaches S3 itself (listing inputs and outputs). Differs
     # from s3_endpoint for the host-side starter (published port).
