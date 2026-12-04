@@ -129,6 +129,7 @@ test_suite(
     # has.
     tags = ["manual"],
     tests = [
+        "//infra/tests:test_minio_policies",
         "//orchestration/tests/system:test_temporal_orchestration",
         "//parsing/patches/docling_serve/tests/functional:test_patch_is_imported",
         "//parsing/tests/e2e:test_stack",

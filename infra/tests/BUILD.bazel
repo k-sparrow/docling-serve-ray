@@ -1,0 +1,42 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+load("@pip//:requirements.bzl", "requirement")
+load("//tools/testing:pytest.bzl", py_test = "pytest_test")
+
+# Which services sit on which shared network, across every project's compose
+# file. Static: no Docker, so it runs in `bazel test //...`.
+py_test(
+    name = "topology_test",
+    srcs = ["test_topology.py"],
+    data = [
+        "//infra:docker-compose.yml",
+        "//ingestion/docpipe:docker-compose.yml",
+        "//orchestration:docker-compose.yml",
+        "//parsing:docker-compose.yml",
+    ],
+    deps = [requirement("pyyaml")],
+)
+
+# The MinIO permission matrix in infra/README.md, against a real MinIO.
+# Needs the Docker socket and real file paths (no sandbox), so `manual`, like
+# the other Docker suites; no GPU, so not `exclusive`.
+py_test(
+    name = "test_minio_policies",
+    srcs = ["test_minio_policies.py"],
+    data = ["//infra:docker-compose.yml"],
+    tags = [
+        "integration",
+        "local",
+        "manual",
+    ],
+    # So //:test.docker can depend on it.
+    visibility = ["//:__pkg__"],
+    deps = [
+        "//tools/testing:compose_stack",
+        requirement("boto3"),
+        requirement("botocore"),
+    ],
+)

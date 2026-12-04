@@ -1,7 +1,6 @@
 # Indexing stack (proof of concept): docling-pipelines, with our custom
 # operators, indexing the .chunks.jsonl files the Temporal chunk workflow
-# writes to MinIO. A third, independent stack next to the main one and the
-# Temporal one:
+# writes to MinIO (orchestration-output, under temporal/):
 #
 #   s3_chunks_reader (MinIO) -> embeddings (LiteLLM -> TEI) -> vectordb (OpenSearch)
 #
@@ -10,26 +9,28 @@
 # is the `tei` service; pointing a flow's `api_base` at any other
 # OpenAI-compatible server (vLLM, a hosted API) needs no change to this file.
 #
-# Bring-up order -- this stack reaches into both of the others:
+# Needs only infra running (MinIO); the chunks themselves come from
+# orchestration's chunk workflow, but this stack never talks to it:
 #
-#   docker compose up -d                                        # main stack (MinIO)
-#   docker compose -f orchestration/docker-compose.yml up -d   # owns Postgres
+#   docker compose -f infra/docker-compose.yml up -d
 #   bazel run //ingestion/docpipe:tarball                      # the docpipe image
 #   docker compose -f ingestion/docpipe/docker-compose.yml up -d
 #
-# Postgres: Prefect's database and docling-pipelines' job stats and incremental
-# metadata live in the Temporal stack's `temporal-postgres`, which joins the
-# shared `docling` network for that. `pg-init` creates their roles and
-# databases there.
+# Postgres is this project's own (`postgres`, private): Prefect's database and
+# docling-pipelines' job stats and incremental metadata, each database owned by
+# its own role. `pg-init` creates them.
 #
 # Not included: docling-pipelines' BFF (its UI backend, a separate Node image).
 # The REST API under /api/v1 works without it; /api/* UI routes return 404.
 # Host prerequisite for OpenSearch: vm.max_map_count >= 262144.
-name: docling-indexing
+name: ingestion
 
-# Development defaults; override outside local development.
+# Development defaults; override outside local development. The S3 secret
+# must match infra's for this project's MinIO user (see infra/README.md).
+x-postgres-password: &postgres-password ${INGESTION_POSTGRES_PASSWORD:-postgres}
 x-docpipe-db-password: &docpipe-db-password ${DOCPIPE_DB_PASSWORD:-docpipe}
 x-prefect-db-password: &prefect-db-password ${PREFECT_DB_PASSWORD:-prefect}
+x-s3-secret: &s3-secret ${INGESTION_S3_SECRET_KEY:-ingestion-dev-secret}
 
 x-docpipe-env: &docpipe-env
   # Prefect: flow runs are recorded on prefect-server. A flow still runs inside
@@ -47,15 +48,16 @@ x-docpipe-env: &docpipe-env
   HF_HOME: /data/models/huggingface
   # Read by docling-pipelines' Postgres stores when the config file has no
   # connection settings (it only names the schemas).
-  DOCPIPE_POSTGRES_HOST: temporal-postgres
+  DOCPIPE_POSTGRES_HOST: postgres
   DOCPIPE_POSTGRES_PORT: "5432"
   DOCPIPE_POSTGRES_DB: docpipe
   DOCPIPE_POSTGRES_USER: docpipe
   DOCPIPE_POSTGRES_PASSWORD: *docpipe-db-password
   # s3_chunks_reader falls back to boto3's default chain when a flow carries no
-  # credentials, so flows don't have to.
-  AWS_ACCESS_KEY_ID: minioadmin
-  AWS_SECRET_ACCESS_KEY: minioadmin123
+  # credentials, so flows don't have to. This project's MinIO user: read-only
+  # on orchestration-output/temporal/.
+  AWS_ACCESS_KEY_ID: ingestion
+  AWS_SECRET_ACCESS_KEY: *s3-secret
   AWS_ENDPOINT_URL: http://minio:9000
   AWS_REGION: us-east-1
   # LiteLLM's OpenAI client won't start without a key; TEI ignores it.
@@ -64,18 +66,33 @@ x-docpipe-env: &docpipe-env
   OPENSEARCH_PORT: "9200"
 
 services:
-  pg-init:
-    # One-shot: creates the prefect and docpipe roles and databases in the
-    # Temporal stack's Postgres, each database owned by its own role. Safe to
-    # re-run on every `up`. A separate container because the postgres image's
-    # init scripts only run on a fresh volume, and that one already exists.
-    # No depends_on: temporal-postgres is in another Compose project, so this
-    # waits for it instead.
+  postgres:
+    # This project's own: default network only, not published to the host.
+    # The superuser stays here; Prefect and docpipe get their own roles.
     image: docker.io/library/postgres:16-alpine@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36
     environment:
-      PGHOST: temporal-postgres
-      PGUSER: temporal
-      PGPASSWORD: temporal
+      POSTGRES_PASSWORD: *postgres-password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  pg-init:
+    # One-shot: the prefect and docpipe roles -- plain logins, no superuser,
+    # createdb or createrole -- each owning its own database, which no other
+    # role may connect to. Safe to re-run on every `up`. A separate container
+    # because the postgres image's init scripts only run on a fresh volume.
+    image: docker.io/library/postgres:16-alpine@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: *postgres-password
       PGDATABASE: postgres
       PREFECT_DB_PASSWORD: *prefect-db-password
       DOCPIPE_DB_PASSWORD: *docpipe-db-password
@@ -83,24 +100,17 @@ services:
     command:
       - |
         set -eu
-        n=0
-        until pg_isready -q; do
-          n=$$((n + 1))
-          [ "$$n" -lt 60 ] || { echo "temporal-postgres unreachable; is the Temporal stack up?"; exit 1; }
-          sleep 1
-        done
         for spec in "prefect:$$PREFECT_DB_PASSWORD" "docpipe:$$DOCPIPE_DB_PASSWORD"; do
           name=$${spec%%:*}
           psql -v ON_ERROR_STOP=1 -v name="$$name" -v pw="$${spec#*:}" <<'SQL'
-        SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'name', :'pw')
+        SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD %L', :'name', :'pw')
           WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'name')\gexec
         SELECT format('CREATE DATABASE %I OWNER %I', :'name', :'name')
           WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'name')\gexec
+        SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'name')\gexec
         SQL
         done
         echo "pg-init complete"
-    networks:
-      - docling
 
   prefect-server:
     # The same Prefect release docling-pipelines v2.1.0 pins (uv.lock), so
@@ -111,7 +121,7 @@ services:
         condition: service_completed_successfully
     command: ["prefect", "server", "start", "--host", "0.0.0.0"]
     environment:
-      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://prefect:${PREFECT_DB_PASSWORD:-prefect}@temporal-postgres:5432/prefect
+      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://prefect:${PREFECT_DB_PASSWORD:-prefect}@postgres:5432/prefect
       PREFECT_SERVER_ANALYTICS_ENABLED: "false"
       # What the browser calls, through the published port below.
       PREFECT_UI_API_URL: http://localhost:${PREFECT_HOST_PORT:-4200}/api
@@ -124,9 +134,6 @@ services:
       timeout: 5s
       start_period: 30s
       retries: 30
-    networks:
-      - default
-      - docling
 
   docpipe-api:
     # Built via `bazel run //ingestion/docpipe:tarball`: docling-pipelines v2.1.0
@@ -159,7 +166,7 @@ services:
       retries: 30
     networks:
       - default
-      - docling
+      - infra
 
   docpipe-worker:
     # Same image. Polls the docpipe-pool work pool and runs each batch flow run
@@ -188,12 +195,12 @@ services:
       - docpipe-data:/data
     networks:
       - default
-      - docling
+      - infra
 
   tei:
     # Hugging Face text-embeddings-inference, the 86- (Ampere, compute 8.6)
     # build for the RTX 3090 Ti; same model and pooling as Artemis. Shares the
-    # GPU with the main stack's ray-worker. Serves the OpenAI-compatible
+    # GPU with the parsing stack's ray-worker. Serves the OpenAI-compatible
     # /v1/embeddings the flows' LiteLLM embeddings node calls (1024 dims).
     image: ghcr.io/huggingface/text-embeddings-inference:86-1.10@sha256:9468cb818b57df1295c73af859ea46fbcce7c6b0e7bca1a1f710b91cabac6739
     command: ["--model-id", "Alibaba-NLP/gte-large-en-v1.5", "--pooling", "mean", "--auto-truncate"]
@@ -241,13 +248,14 @@ services:
       retries: 30
 
 networks:
-  docling:
-    # The main stack's default network (MinIO, and temporal-postgres joins it
-    # too). See orchestration/docker-compose.yml.
+  infra:
+    # infra/'s network for this project: MinIO, and nothing of the other
+    # projects.
     external: true
-    name: ${DOCLING_NETWORK:-docling-serve-ray_default}
+    name: ${INFRA_NETWORK_PREFIX:-infra}-ingestion
 
 volumes:
+  postgres-data:
   docpipe-data:
   tei-models:
   opensearch-data:

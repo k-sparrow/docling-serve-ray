@@ -105,7 +105,7 @@ flowchart TB
 
     subgraph storage[Storage]
         redis[("Redis<br/>task queue, AOF")]
-        minio[("MinIO / S3<br/>docling-input, docling-output")]
+        minio[("MinIO / S3 (infra project)<br/>parsing-*, orchestration-* buckets")]
     end
 
     subgraph orch[Durable orchestration: orchestration, separate compose]
@@ -158,22 +158,28 @@ flowchart TB
   runs the GPU converter actor, pinned to exactly one warm replica (a 10GB
   VRAM budget), with PDF page-slice fan-out enabled so a single large
   document can still parallelize within that one replica's concurrency limit.
-- **Redis** — `--appendonly yes` (AOF), shared by docling-serve's task queue
-  and the facade's own lightweight `TaskRecord`s (a separate key prefix,
-  `facade:task:*`, `SET ... EX <ttl>`, not `RPUSH`).
-- **MinIO / S3** — two buckets, `docling-input` and `docling-output`. Real
-  deployments would point `FACADE_S3_*` / the Ray converter's AWS config at
-  any S3-compatible endpoint; MinIO here is purely the local/dev stand-in
+- **Redis** — `--appendonly yes` (AOF), private to the parsing project:
+  docling-serve's task queue (DB 0) and the facade's own lightweight
+  `TaskRecord`s (DB 1, key prefix `facade:task:*`, `SET ... EX <ttl>`, not
+  `RPUSH`). Its clients are docling-serve and the Ray actors on ray-worker,
+  never ray-head.
+- **MinIO / S3** — the one shared service, run by the `infra/` project
   (Chainguard's from-source image — MinIO's own images are no longer
-  publicly pullable).
+  publicly pullable). One user per project, each owning its `<project>-*`
+  buckets: the facade uses `parsing-input`/`parsing-output`, the Temporal
+  path `orchestration-input`/`orchestration-output`, and ingestion may only
+  read `orchestration-output/temporal/`. Real deployments would point
+  `FACADE_S3_*` / `ORCH_S3_*` at any S3-compatible endpoint. See
+  [infra/README.md](../infra/README.md) for the full contract.
 - **Temporal orchestration** (`orchestration/`, its own
   `docker-compose.yml`) — a second, independent entrypoint into the same
   backend, for documents *already in S3*. It talks to raw docling-serve
   directly, not through nginx/the facade: its inputs are S3 coordinates,
   which `/v1/convert/source/batch` already handles without any document
   bytes in Redis, so the claim-check step has nothing to do. Temporal server
-  (Postgres-backed) + UI + one worker process + the callback relay; the
-  worker and the relay join the main stack's network by name. See
+  (backed by the project's own Postgres) + UI + one worker process + the
+  callback relay; the worker and the relay join parsing's `parsing-api`
+  network, and the worker also infra's network for orchestration. See
   [the Temporal path](#request-flow-the-temporal-path).
 - **Callback relay** (`orchestration/callback_relay/`, Go) — receives docling-serve's
   task-completion callbacks on `/v1/callbacks/{workflow id}` and turns each
@@ -375,8 +381,11 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
 - **`bazel test //:test.docker`** — the patch-import check (proves the Ray
   pickling fix is actually the code that gets *imported* at runtime, not
   just present in the tarball — a real, distinct failure mode from a plain
-  structure test), plus testcontainers-driven integration and e2e layers
-  (real `docker compose` stacks, a real Docker socket). Tagged `manual` in
+  structure test), the MinIO permission matrix (`infra/tests`), and the
+  integration, e2e and Temporal system layers (real `docker compose`
+  projects brought up in dependency order by
+  `tools/testing/compose_stack.py`, each suite under its own project names,
+  networks and free host ports; a real Docker socket). Tagged `manual` in
   Bazel — excluded from a plain `//...` sweep, named explicitly here or via
   CI. GitHub-hosted runners have no GPU, so CI runs this suite against a
   CPU-only image variant instead (`DOCLING_COMPOSE_CPU_OVERLAY=1`, see
@@ -387,12 +396,17 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   Each component keeps them in its own `tests/` (`parsing/facade/tests/`,
   `parsing/nginx/tests/`, `parsing/patches/docling_serve/tests/`,
   `orchestration/tests/`, `ingestion/docpipe/tests/`). The Docker suites sit
-  with the project they exercise: `parsing/tests/{integration,e2e}/` and
-  `orchestration/tests/system/`.
+  with the project they exercise: `infra/tests/`,
+  `parsing/tests/{integration,e2e}/` and `orchestration/tests/system/`.
 - **Patched image guard**: `//parsing:patched_image_test` reads every compose
   file and fails if ray-head, ray-worker or docling-serve runs anything but a
   `docling-serve-ray-patched` tag, or if any service names an upstream
   `docling-project` image. Static, so it runs in `bazel test //...`.
+- **Topology guard**: `//infra/tests:topology_test` reads every project's
+  compose file and fails unless each shared network has exactly the members
+  [infra/README.md](../infra/README.md#networks) lists, databases stay on
+  their own project's network, and no service can resolve one name from two
+  projects. Also static.
 - **Integration vs. e2e**: `parsing/tests/integration/` proves the facade's
   claim-check logic against a genuinely running `docling-serve`, with nginx
   deliberately excluded — that's `parsing/tests/e2e/`'s job, which additionally
@@ -451,29 +465,35 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   with rules_buildx and layers our custom operators on it with rules_oci. See
   [ingestion/docpipe/README.md](../ingestion/docpipe/README.md) for the build tree
   and what each target does.
+- **Projects and bring-up order** — four Compose projects joined only by
+  external networks: `infra` (MinIO) first, then `parsing`, then
+  `orchestration`; `ingestion` needs only `infra`. A project started before
+  the one owning its networks fails at once (`network ... not found`). See
+  [infra/README.md](../infra/README.md).
 - **Temporal stack** — `docker compose -f orchestration/docker-compose.yml up -d`,
-  after the main stack (the worker and the relay join its network). Official
+  after infra and parsing (the worker and the relay join their networks). Official
   `temporalio/{server,admin-tools,ui}` + `postgres` images pinned by digest;
   schema setup and namespace creation are idempotent one-shots. Host ports
   bind to localhost and are overridable (`TEMPORAL_HOST_PORT`,
   `TEMPORAL_UI_HOST_PORT`) for machines already running another Temporal.
-  `temporal-postgres` also joins the shared network, for the indexing stack.
+  Its Postgres is private to the project.
 - **Indexing stack** (proof of concept) — `docker compose -f ingestion/docpipe/docker-compose.yml up -d`,
-  after the main and Temporal stacks: docling-pipelines' API and a Prefect
-  process-pool worker (the image above), Prefect server, TEI and a single-node
-  OpenSearch. A one-shot `pg-init` creates its `prefect` and `docpipe`
-  databases in `temporal-postgres`. See
+  after infra: docling-pipelines' API and a Prefect process-pool worker (the
+  image above), Prefect server, TEI, a single-node OpenSearch and the
+  project's own Postgres, where a one-shot `pg-init` creates the `prefect` and
+  `docpipe` roles and databases (no superuser, CONNECT revoked from PUBLIC).
+  See
   [ingestion/docpipe/README.md](../ingestion/docpipe/README.md#running-it).
 - **`Containerfile` fallback** — the patched docling-serve also has a plain
   `docker build`-able `parsing/patches/docling_serve/Containerfile` next to its
   `BUILD.bazel`, for anyone iterating without Bazel set up. The facade, the
   orchestration worker and the callback relay are built by Bazel only.
 - **`docker compose -f parsing/docker-compose.yml up`** — brings up the parsing stack against the locally
-  loaded/built images: MinIO, Redis, ray-head/ray-worker, `docling-serve`,
-  `facade`, `nginx`. Only `nginx` (`5001`) and MinIO (`9000`/`9001`, for
-  direct S3-source-batch uploads bypassing the facade — see
-  `parsing/scripts/send_pdf.py`) publish host ports; everything else is reachable
-  only over the internal Compose network.
+  loaded/built images, after infra: Redis, ray-head/ray-worker,
+  `docling-serve`, `facade`, `nginx`. Only `nginx` (`5001`) publishes a host
+  port; MinIO's (`9000`/`9001`, localhost only, for direct S3-source-batch
+  uploads bypassing the facade — see `parsing/scripts/send_pdf.py`) is
+  infra's. Everything else is reachable only over the Compose networks.
 - **CI/CD** (`.github/workflows/`):
   - `ci.yml` — on every PR and push to `main`: `lint` (the ruff aspect
     above) runs first and gates `test` (`bazel test //...`) and

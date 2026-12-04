@@ -20,6 +20,7 @@ py_library(
         requirement("pytest"),
         requirement("pytest-asyncio"),
         requirement("temporalio"),
+        "//tools/testing:compose_stack",
     ],
 )
 
@@ -38,6 +39,7 @@ py_test(
     ],
     data = [
         "docker-compose.override.yml",
+        "//infra:docker-compose.yml",
         "//orchestration:docker-compose.yml",
         "//parsing:docker-compose.cpu.yml",
         "//parsing:docker-compose.yml",
@@ -45,8 +47,8 @@ py_test(
     ],
     # Same constraints as //parsing/tests/integration:test_facade_docling_serve:
     # shells out to the real `docker compose` (host Docker socket, real file
-    # paths -- no sandbox), loaded images required, and `exclusive` because
-    # the main stack publishes MinIO on the fixed host port 9000.
+    # paths -- no sandbox), loaded images required, and `exclusive`: one
+    # GPU.
     tags = [
         "exclusive",
         "integration",

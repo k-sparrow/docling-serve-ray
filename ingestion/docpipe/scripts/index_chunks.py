@@ -8,7 +8,7 @@ poll the run to a terminal status. Prints the run's per-node stats and the
 OpenSearch index's document count afterwards.
 
     ingestion/docpipe/scripts/index_chunks.py --key temporal/.../usc04.chunks.jsonl --doc-id usc04
-    ingestion/docpipe/scripts/index_chunks.py --prefix temporal/docling-input/
+    ingestion/docpipe/scripts/index_chunks.py --prefix temporal/orchestration-input/
     ingestion/docpipe/scripts/index_chunks.py --flow-id <id> --key ...     # reuse an uploaded flow
 
 Standard library only; no venv needed.

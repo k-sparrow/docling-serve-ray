@@ -11,7 +11,7 @@
       "type": "s3_chunks_reader",
       "name": "read_chunks",
       "config": {
-        "bucket": "docling-output",
+        "bucket": "orchestration-output",
         "endpoint_url": "http://minio:9000",
         "region": "us-east-1"
       }

@@ -1,14 +1,17 @@
 # Temporal orchestration stack: a second, independent entrypoint into the
-# same docling-serve + Ray + MinIO backend the root docker-compose.yml runs.
-# It talks to raw docling-serve directly (no facade/nginx) -- its inputs are
-# S3 coordinates of documents already stored, which docling-serve's native
-# /v1/convert/source/batch path handles without any document bytes in Redis.
+# parsing stack's docling-serve + Ray backend. It talks to raw docling-serve
+# directly (no facade/nginx) -- its inputs are S3 coordinates of documents
+# already stored, which docling-serve's native /v1/convert/source/batch path
+# handles without any document bytes in Redis. Temporal's Postgres is private
+# to this project.
 #
-# Bring the main stack up FIRST: the worker joins its network (external, by
-# name) to reach docling-serve:5001 and minio:9000, and the callback relay
-# joins it so docling's Ray workers can reach callback-relay:8080.
+# Bring infra and parsing up FIRST: the worker joins infra's network for
+# this project to reach minio:9000, and both the worker and the callback
+# relay join parsing's `parsing-api` (docling-serve:5001 one way, docling's
+# Ray workers calling callback-relay:8080 the other).
 #
-#   docker compose up -d                                   # main stack
+#   docker compose -f infra/docker-compose.yml up -d
+#   docker compose -f parsing/docker-compose.yml up -d
 #   docker compose -f orchestration/docker-compose.yml up -d
 #
 # Images are official and pinned by digest, except the worker and the relay
@@ -17,38 +20,59 @@
 # used: it stopped being published at 1.29.x while the server moved on, so
 # schema setup is an explicit admin-tools one-shot instead -- the same
 # split Temporal's own reference compose (temporalio/samples-server) uses.
-name: docling-temporal
+name: orchestration
+
+x-minio-image: &minio-image cgr.dev/chainguard/minio@sha256:73297936408b731668ca0e835ac9add1a35cb6026a125c2f0cd476d9ef48222c
 
 # Shared secret on every docling callback, checked by the relay. Override
 # CALLBACK_TOKEN outside local development.
 x-callback-token: &callback-token ${CALLBACK_TOKEN:-dev-callback-token}
+
+# This project's MinIO user (see infra/README.md). Development default;
+# override outside local development, together with infra's.
+x-s3-secret: &s3-secret ${ORCHESTRATION_S3_SECRET_KEY:-orchestration-dev-secret}
 
 x-temporal-db-env: &temporal-db-env
   DB: postgres12
   DB_PORT: "5432"
   POSTGRES_USER: temporal
   POSTGRES_PWD: temporal
-  POSTGRES_SEEDS: temporal-postgres
+  POSTGRES_SEEDS: postgres
 
 services:
-  temporal-postgres:
+  postgres:
+    # Temporal's own, private to this project: default network only, not
+    # published to the host.
     image: docker.io/library/postgres:16-alpine@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36
     environment:
       POSTGRES_USER: temporal
       POSTGRES_PASSWORD: temporal
     volumes:
-      - temporal-postgres-data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U temporal"]
       interval: 5s
       timeout: 5s
       retries: 30
-    # Also on the shared network for the indexing stack
-    # (ingestion/docpipe/docker-compose.yml), whose Prefect and docling-pipelines
-    # databases live here. Not published to the host.
+
+  s3-init:
+    # One-shot: creates this project's buckets with its own MinIO key. Same
+    # image as infra's MinIO, for its bundled mc. Retries while MinIO isn't
+    # reachable yet: it lives in another Compose project, so no depends_on.
+    image: *minio-image
+    environment:
+      MC_HOST_s3: http://orchestration:${ORCHESTRATION_S3_SECRET_KEY:-orchestration-dev-secret}@minio:9000
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        n=0
+        until mc mb --ignore-existing s3/orchestration-input s3/orchestration-output; do
+          n=$$((n + 1))
+          [ "$$n" -lt 30 ] || { echo "MinIO unreachable; is infra up?"; exit 1; }
+          sleep 2
+        done
     networks:
-      - default
-      - docling
+      - infra
 
   temporal-schema:
     # One-shot: creates the two databases and applies every schema version
@@ -57,7 +81,7 @@ services:
     # and update-schema only applies versions not yet recorded.
     image: docker.io/temporalio/admin-tools:1.32.1@sha256:9ef0dc5b063bf4ffd5c1512de72e0e73e225bd2c7006a18ce69bd592a8862a83
     depends_on:
-      temporal-postgres:
+      postgres:
         condition: service_healthy
     environment:
       <<: *temporal-db-env
@@ -155,15 +179,19 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+    # parsing-api: docling's Ray workers (on parsing's ray-worker) call back
+    # here.
     networks:
       - default
-      - docling
+      - parsing-api
 
   worker:
     # Built via `bazel run //orchestration:tarball` (Bazel only).
     image: docling-serve-ray-orchestration:latest
     depends_on:
       temporal-namespace:
+        condition: service_completed_successfully
+      s3-init:
         condition: service_completed_successfully
     restart: unless-stopped
     # Exactly one replica: the submit queue's concurrency limit of 1 is
@@ -179,8 +207,8 @@ services:
       ORCH_DOCLING_SERVE_URL: http://docling-serve:5001
       ORCH_S3_ENDPOINT: minio:9000
       ORCH_S3_ENDPOINT_URL: http://minio:9000
-      ORCH_S3_ACCESS_KEY: minioadmin
-      ORCH_S3_SECRET_KEY: minioadmin123
+      ORCH_S3_ACCESS_KEY: orchestration
+      ORCH_S3_SECRET_KEY: *s3-secret
       # The address docling's Ray workers (not this worker) call back on.
       # No depends_on for the relay: while it's down, workflows still
       # finish on their safety polls, just later.
@@ -194,20 +222,26 @@ services:
       ORCH_CHECK_TASK_START_TO_CLOSE_SECONDS:
       ORCH_FETCH_OUTCOME_START_TO_CLOSE_SECONDS:
       ORCH_COLLECT_OUTPUTS_START_TO_CLOSE_SECONDS:
+    # infra: MinIO (listing a conversion's outputs). parsing-api:
+    # docling-serve.
     networks:
       - default
-      - docling
+      - infra
+      - parsing-api
 
 networks:
-  docling:
-    # The main stack's default network. Its name follows that stack's
-    # Compose project name -- override when it isn't the default
-    # `docling-serve-ray` (e.g. the integration test's isolated project).
+  infra:
+    # infra/'s network for this project: MinIO, and nothing of the other
+    # projects.
     external: true
-    name: ${DOCLING_NETWORK:-docling-serve-ray_default}
+    name: ${INFRA_NETWORK_PREFIX:-infra}-orchestration
+  parsing-api:
+    # Owned by the parsing stack (parsing/docker-compose.yml).
+    external: true
+    name: ${PARSING_API_NETWORK:-parsing-api}
 
 volumes:
-  temporal-postgres-data:
+  postgres-data:
 
 configs:
   temporal-dynamic-config:

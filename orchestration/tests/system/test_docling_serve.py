@@ -49,11 +49,11 @@ def _drain(http: httpx.Client, task_ids: list[str], *, timeout: float) -> None:
 
 def test_a_full_queue_answers_429_never_500(docling_url, s3):
     key = f"docling-it/{uuid.uuid4()}/sample.pdf"
-    s3.upload_file(str(_FIXTURE), "docling-input", key)
+    s3.upload_file(str(_FIXTURE), "orchestration-input", key)
     # Settings' defaults are this stack's S3 endpoint and credentials.
     body = build_batch_convert_body(
         Settings(),
-        bucket="docling-input",
+        bucket="orchestration-input",
         key=key,
         options={"to_formats": ["json"]},
         callbacks=[],

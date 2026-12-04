@@ -50,10 +50,10 @@ class Settings(BaseSettings):
     # How this process reaches S3 itself (listing inputs and outputs). Differs
     # from s3_endpoint for the host-side starter (published port).
     s3_endpoint_url: str = "http://localhost:9000"
-    s3_access_key: str = "minioadmin"
-    s3_secret_key: str = "minioadmin123"
+    s3_access_key: str = "orchestration"
+    s3_secret_key: str = "orchestration-dev-secret"
 
-    output_bucket: str = "docling-output"
+    output_bucket: str = "orchestration-output"
     output_prefix: str = "temporal/"
 
     # Start-to-close timeout of each activity, i.e. of one attempt. Read by

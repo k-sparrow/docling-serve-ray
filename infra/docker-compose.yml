@@ -1,0 +1,147 @@
+# Shared infrastructure: only what the projects genuinely share, MinIO.
+# parsing and orchestration write documents and results to it, and ingestion
+# reads orchestration's chunks from it. Every other stateful service (Redis,
+# each Postgres) is private to the project that uses it.
+#
+# Bring this up first. Each project joins one of the networks below as
+# external, and `docker compose up` fails with "network ... not found" until
+# it exists:
+#
+#   docker compose -f infra/docker-compose.yml up -d
+#   docker compose -f parsing/docker-compose.yml up -d
+#   docker compose -f orchestration/docker-compose.yml up -d
+#   docker compose -f ingestion/docpipe/docker-compose.yml up -d
+#
+# The connection contract (endpoints, users, buckets, networks) is in
+# infra/README.md.
+name: infra
+
+x-minio-image: &minio-image cgr.dev/chainguard/minio@sha256:73297936408b731668ca0e835ac9add1a35cb6026a125c2f0cd476d9ef48222c
+
+# Development defaults; override outside local development. Each project's
+# secret must match what that project's compose file gives its services.
+x-root-user: &root-user ${MINIO_ROOT_USER:-minioadmin}
+x-root-password: &root-password ${MINIO_ROOT_PASSWORD:-minioadmin123}
+x-root-mc-host: &root-mc-host http://${MINIO_ROOT_USER:-minioadmin}:${MINIO_ROOT_PASSWORD:-minioadmin123}@minio:9000
+
+services:
+  minio:
+    # Chainguard's from-source MinIO build, pinned by digest. MinIO's own
+    # images stopped being publicly pullable around 2026-09-25 (quay.io/minio/*
+    # now 401s anonymous pulls, Docker Hub's minio/* repos no longer exist).
+    # Chainguard's free tier only publishes :latest, so this digest may
+    # eventually stop resolving and need a bump. Runs as uid 65532, not root.
+    image: *minio-image
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: *root-user
+      MINIO_ROOT_PASSWORD: *root-password
+      # For the healthcheck below -- mc reads alias credentials from env.
+      MC_HOST_local: http://${MINIO_ROOT_USER:-minioadmin}:${MINIO_ROOT_PASSWORD:-minioadmin123}@localhost:9000
+    ports:
+      # For host-side tools only (tests, the orchestration starter, the
+      # console). Containers reach minio:9000 over their project's network
+      # below, never through these. Override the host ports when taken; the
+      # test suites pick free ones.
+      - "127.0.0.1:${MINIO_HOST_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_HOST_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    networks:
+      - default
+      - parsing
+      - orchestration
+      - ingestion
+    healthcheck:
+      # No curl in the Chainguard image; its bundled mc does the readiness
+      # probe instead.
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio-init:
+    # One-shot: one MinIO user per project, with the policy below. Infra
+    # creates no buckets -- each project creates its own `<project>-*` ones
+    # with its own key. Safe to re-run on every `up`: adding an existing user
+    # updates its secret, and creating or attaching an existing policy
+    # replaces it.
+    image: *minio-image
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MC_HOST_local: *root-mc-host
+      PARSING_S3_SECRET_KEY: ${PARSING_S3_SECRET_KEY:-parsing-dev-secret}
+      ORCHESTRATION_S3_SECRET_KEY: ${ORCHESTRATION_S3_SECRET_KEY:-orchestration-dev-secret}
+      INGESTION_S3_SECRET_KEY: ${INGESTION_S3_SECRET_KEY:-ingestion-dev-secret}
+    configs:
+      - source: policy-parsing
+        target: /policies/parsing.json
+      - source: policy-orchestration
+        target: /policies/orchestration.json
+      - source: policy-ingestion
+        target: /policies/ingestion.json
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        for spec in "parsing:$$PARSING_S3_SECRET_KEY" \
+                    "orchestration:$$ORCHESTRATION_S3_SECRET_KEY" \
+                    "ingestion:$$INGESTION_S3_SECRET_KEY"; do
+          user=$${spec%%:*}
+          mc admin user add local "$$user" "$${spec#*:}"
+          mc admin policy create local "$$user" "/policies/$$user.json"
+          mc admin policy attach local "$$user" --user "$$user"
+        done
+        echo "minio-init complete"
+
+networks:
+  # One network per consumer project, each `internal` (no route out): a
+  # project reaches MinIO and nothing of the other projects, and its own
+  # default network carries its internet traffic and published ports.
+  parsing:
+    name: ${INFRA_NETWORK_PREFIX:-infra}-parsing
+    internal: true
+  orchestration:
+    name: ${INFRA_NETWORK_PREFIX:-infra}-orchestration
+    internal: true
+  ingestion:
+    name: ${INFRA_NETWORK_PREFIX:-infra}-ingestion
+    internal: true
+
+volumes:
+  minio-data:
+
+configs:
+  # Each project owns the buckets named `<project>-*`: everything on them,
+  # creating them included, and nothing else. Grants across projects are
+  # listed explicitly.
+  policy-parsing:
+    content: |
+      {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": ["s3:*"],
+         "Resource": ["arn:aws:s3:::parsing-*", "arn:aws:s3:::parsing-*/*"]}
+      ]}
+  policy-orchestration:
+    content: |
+      {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": ["s3:*"],
+         "Resource": ["arn:aws:s3:::orchestration-*", "arn:aws:s3:::orchestration-*/*"]}
+      ]}
+  policy-ingestion:
+    # Plus read-only access to the chunks orchestration writes under
+    # orchestration-output/temporal/. MinIO rejects a prefix condition on
+    # GetBucketLocation, hence its own statement.
+    content: |
+      {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": ["s3:*"],
+         "Resource": ["arn:aws:s3:::ingestion-*", "arn:aws:s3:::ingestion-*/*"]},
+        {"Effect": "Allow", "Action": ["s3:GetBucketLocation"],
+         "Resource": ["arn:aws:s3:::orchestration-output"]},
+        {"Effect": "Allow", "Action": ["s3:ListBucket"],
+         "Resource": ["arn:aws:s3:::orchestration-output"],
+         "Condition": {"StringLike": {"s3:prefix": ["temporal/*"]}}},
+        {"Effect": "Allow", "Action": ["s3:GetObject"],
+         "Resource": ["arn:aws:s3:::orchestration-output/temporal/*"]}
+      ]}

@@ -20,7 +20,7 @@ py_library(
         requirement("httpx"),
         requirement("pytest"),
         requirement("redis"),
-        requirement("testcontainers"),
+        "//tools/testing:compose_stack",
     ],
 )
 
@@ -29,6 +29,7 @@ py_test(
     srcs = ["test_facade_docling_serve.py"],
     data = [
         "docker-compose.override.yml",
+        "//infra:docker-compose.yml",
         "//parsing:docker-compose.cpu.yml",
         "//parsing:docker-compose.yml",
         "//tools/testing/fixtures:sample.pdf",
@@ -37,12 +38,10 @@ py_test(
     # (the compose files, the fixture PDF) and needs the Docker socket --
     # both incompatible with Bazel's sandbox. Spins up real containers, so
     # not run as part of a plain `bazel test //...` sweep either.
-    # `exclusive`: this and //parsing/tests/e2e:test_stack both publish MinIO on a
-    # fixed host port (9000) from the same base docker-compose.yml -- even
-    # with isolated Compose project names (COMPOSE_PROJECT_NAME, set in
-    # conftest.py), running them concurrently collides on that host port.
-    # Confirmed empirically: a concurrent `bazel test` of both failed with
-    # "Bind for 0.0.0.0:9000 failed: port is already allocated".
+    # `exclusive`: suites no longer collide on names or ports (each gets its
+    # own projects, networks and free host ports, see
+    # tools/testing/compose_stack.py), but each starts its own Ray cluster
+    # and docling-serve on the box's one GPU, so they run one at a time.
     tags = [
         "exclusive",
         "integration",

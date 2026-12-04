@@ -31,7 +31,7 @@ Findings this script established against v1.36.0 / jobkit 3.8.1:
     as a canary for when that changes upstream.
 
 Usage:
-    python orchestration/scripts/chunk_chain_spike.py <json-key-in-docling-output> [--expect-blocked]
+    python orchestration/scripts/chunk_chain_spike.py <json-key-in-orchestration-output> [--expect-blocked]
 """
 
 import io
@@ -46,8 +46,11 @@ import httpx
 DOCLING = "http://localhost:5001"  # through nginx; chunk routes pass through
 S3_HOST = "http://localhost:9000"  # this script -> MinIO
 S3_INTERNAL = "http://minio:9000"  # Ray workers -> MinIO (what gets signed)
-CREDS = {"aws_access_key_id": "minioadmin", "aws_secret_access_key": "minioadmin123"}
-BUCKET = "docling-output"
+CREDS = {
+    "aws_access_key_id": "orchestration",
+    "aws_secret_access_key": "orchestration-dev-secret",
+}
+BUCKET = "orchestration-output"
 
 
 def main() -> int:

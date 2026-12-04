@@ -30,10 +30,10 @@ class Settings(BaseSettings):
 
     s3_endpoint: str = "minio:9000"
     s3_verify_ssl: bool = False
-    s3_access_key: str = "minioadmin"
-    s3_secret_key: str = "minioadmin123"
-    s3_input_bucket: str = "docling-input"
-    s3_output_bucket: str = "docling-output"
+    s3_access_key: str = "parsing"
+    s3_secret_key: str = "parsing-dev-secret"
+    s3_input_bucket: str = "parsing-input"
+    s3_output_bucket: str = "parsing-output"
     s3_input_prefix: str = "facade-uploads/"
     s3_output_prefix: str = "facade-results/"
 

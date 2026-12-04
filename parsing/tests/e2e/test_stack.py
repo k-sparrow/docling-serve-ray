@@ -23,9 +23,9 @@ _SAMPLE_PDF = (
     / "sample.pdf"
 )
 
-_MINIO_ENDPOINT = "http://localhost:9000"
-_MINIO_ACCESS_KEY = "minioadmin"
-_MINIO_SECRET_KEY = "minioadmin123"
+# The parsing project's MinIO user (infra/README.md).
+_MINIO_ACCESS_KEY = "parsing"
+_MINIO_SECRET_KEY = "parsing-dev-secret"
 
 
 def test_health_passes_through_nginx_to_docling_serve(client):
@@ -60,7 +60,7 @@ def test_multipart_upload_round_trips_through_facade(client):
     assert body["document"]["md_content"]
 
 
-def test_native_source_batch_submission_is_unaffected_by_the_facade(client):
+def test_native_source_batch_submission_is_unaffected_by_the_facade(client, minio_url):
     # Regression test for the facade's routing scope: /v1/convert/source/batch
     # is deliberately pure nginx passthrough (see docling-serve-ray-facade-design
     # in project memory) -- this proves the facade being present doesn't
@@ -68,14 +68,14 @@ def test_native_source_batch_submission_is_unaffected_by_the_facade(client):
     # facade never recorded.
     s3 = boto3.client(
         "s3",
-        endpoint_url=_MINIO_ENDPOINT,
+        endpoint_url=minio_url,
         aws_access_key_id=_MINIO_ACCESS_KEY,
         aws_secret_access_key=_MINIO_SECRET_KEY,
     )
     request_id = uuid.uuid4().hex
     input_prefix = f"e2e-native/{request_id}/"
     s3.put_object(
-        Bucket="docling-input",
+        Bucket="parsing-input",
         Key=f"{input_prefix}sample.pdf",
         Body=_SAMPLE_PDF.read_bytes(),
     )
@@ -90,7 +90,7 @@ def test_native_source_batch_submission_is_unaffected_by_the_facade(client):
                     "verify_ssl": False,
                     "access_key": _MINIO_ACCESS_KEY,
                     "secret_key": _MINIO_SECRET_KEY,
-                    "bucket": "docling-input",
+                    "bucket": "parsing-input",
                     "key_prefix": input_prefix,
                 }
             ],
@@ -100,7 +100,7 @@ def test_native_source_batch_submission_is_unaffected_by_the_facade(client):
                 "verify_ssl": False,
                 "access_key": _MINIO_ACCESS_KEY,
                 "secret_key": _MINIO_SECRET_KEY,
-                "bucket": "docling-output",
+                "bucket": "parsing-output",
                 "key_prefix": f"e2e-native/{request_id}/",
             },
         },

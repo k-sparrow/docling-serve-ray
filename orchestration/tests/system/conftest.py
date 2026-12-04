@@ -1,27 +1,23 @@
-"""Two real compose stacks, wired the way they're deployed: the main stack's
-conversion backend (MinIO, Redis, Ray, docling-serve -- no facade/nginx, the
-orchestration path doesn't use them) plus orchestration's Temporal stack,
-whose worker and callback relay join the main stack's network by name.
+"""Three real Compose projects, wired the way they're deployed: infra/
+(MinIO), parsing's conversion backend (Redis, Ray, docling-serve -- no
+facade/nginx, the orchestration path doesn't use them) and orchestration's
+Temporal stack, whose worker and callback relay join parsing's `parsing-api`
+network and infra's network for orchestration.
 
-Driven with plain `docker compose -p <project>` rather than testcontainers'
-DockerCompose: the two stacks need distinct project names, and a
-COMPOSE_PROJECT_NAME env var (the only knob DockerCompose offers) would
-override the Temporal file's own `name:` too and merge both into one project.
+Brought up by tools/testing/compose_stack.py, in that order, under this
+suite's own project and network names and free host ports.
 
 GitHub-hosted CI runners have no GPU: DOCLING_COMPOSE_CPU_OVERLAY layers
-parsing/docker-compose.cpu.yml on the main stack, as for parsing/tests/integration.
-orchestration/tests/system/docker-compose.override.yml publishes docling-serve and Redis
-on ephemeral host ports, for the tests that drive docling directly or make it
-lose a task.
+parsing/docker-compose.cpu.yml on parsing, as for parsing/tests/integration.
+orchestration/tests/system/docker-compose.override.yml (an overlay on
+parsing) publishes docling-serve and Redis on ephemeral host ports, for the
+tests that drive docling directly or make it lose a task.
 """
 
 import asyncio
-import os
-import socket
 import subprocess
 import time
 from contextlib import contextmanager
-from pathlib import Path
 
 import boto3
 import pytest
@@ -29,12 +25,15 @@ import pytest_asyncio
 from temporalio.api.workflowservice.v1 import DescribeNamespaceRequest
 from temporalio.client import Client
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_MAIN_PROJECT = "docling-serve-ray-temporal-it"
-_TEMPORAL_PROJECT = "docling-temporal-it"
+from tools.testing.compose_stack import (
+    ORCHESTRATION_FILES,
+    Stack,
+    free_port,
+    parsing_files,
+    wait_healthy,
+)
+
 _BACKEND_SERVICES = [
-    "minio",
-    "minio-init",
     "redis",
     "ray-head",
     "ray-worker",
@@ -42,79 +41,37 @@ _BACKEND_SERVICES = [
 ]
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def _compose(
-    project: str, files: list[str], *args: str, env: dict | None = None
-) -> None:
-    cmd = ["docker", "compose", "-p", project]
-    for f in files:
-        cmd += ["-f", f]
-    subprocess.run(
-        cmd + list(args),
-        cwd=_REPO_ROOT,
-        env={**os.environ, **(env or {})},
-        check=True,
-    )
-
-
-def _wait_healthy(container: str, *, timeout: float) -> None:
-    deadline = time.monotonic() + timeout
-    status = "unknown"
-    while time.monotonic() < deadline:
-        status = subprocess.run(
-            ["docker", "inspect", "--format", "{{.State.Health.Status}}", container],
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        if status == "healthy":
-            return
-        time.sleep(3)
-    raise TimeoutError(f"{container} not healthy after {timeout}s (last: {status})")
-
-
 @pytest.fixture(scope="session")
 def stacks():
-    main_files = ["parsing/docker-compose.yml"]
-    if os.environ.get("DOCLING_COMPOSE_CPU_OVERLAY"):
-        main_files.append("parsing/docker-compose.cpu.yml")
-    main_files.append("orchestration/tests/system/docker-compose.override.yml")
-    temporal_files = ["orchestration/docker-compose.yml"]
-    temporal_port = _free_port()
-    temporal_env = {
-        "DOCLING_NETWORK": f"{_MAIN_PROJECT}_default",
-        "TEMPORAL_HOST_PORT": str(temporal_port),
-        "TEMPORAL_UI_HOST_PORT": str(_free_port()),
-    }
-    try:
-        _compose(_MAIN_PROJECT, main_files, "up", "-d", *_BACKEND_SERVICES)
-        _wait_healthy(f"{_MAIN_PROJECT}-docling-serve-1", timeout=600)
-        # The worker attaches to the main stack's network, so this must come
-        # second -- same order as a real deployment.
-        _compose(_TEMPORAL_PROJECT, temporal_files, "up", "-d", env=temporal_env)
-        _wait_healthy(f"{_TEMPORAL_PROJECT}-temporal-1", timeout=180)
-        _wait_healthy(f"{_TEMPORAL_PROJECT}-callback-relay-1", timeout=180)
-        yield {
-            "temporal_address": f"localhost:{temporal_port}",
-            "temporal_container": f"{_TEMPORAL_PROJECT}-temporal-1",
-            "worker_container": f"{_TEMPORAL_PROJECT}-worker-1",
-            "relay_container": f"{_TEMPORAL_PROJECT}-callback-relay-1",
-            "docling_container": f"{_MAIN_PROJECT}-docling-serve-1",
-            "redis_container": f"{_MAIN_PROJECT}-redis-1",
-            "temporal_project": _TEMPORAL_PROJECT,
-            "temporal_files": temporal_files,
-            "temporal_env": temporal_env,
-        }
-    finally:
-        # Temporal first: its worker holds an endpoint on the main network.
-        _compose(
-            _TEMPORAL_PROJECT, temporal_files, "down", "--volumes", env=temporal_env
+    temporal_port = free_port()
+    with Stack("orch-it") as stack:
+        stack.env["TEMPORAL_HOST_PORT"] = str(temporal_port)
+        stack.env["TEMPORAL_UI_HOST_PORT"] = str(free_port())
+        stack.up_infra()
+        stack.up(
+            "parsing",
+            parsing_files("orchestration/tests/system/docker-compose.override.yml"),
+            _BACKEND_SERVICES,
+            healthy=["docling-serve"],
         )
-        _compose(_MAIN_PROJECT, main_files, "down", "--volumes")
+        # orchestration joins parsing's network, so it comes after -- same
+        # order as a real deployment.
+        stack.up(
+            "orchestration",
+            ORCHESTRATION_FILES,
+            healthy=["temporal", "callback-relay"],
+            completed=["s3-init"],
+            timeout=180,
+        )
+        yield {
+            "stack": stack,
+            "temporal_address": f"localhost:{temporal_port}",
+            "temporal_container": stack.container("orchestration", "temporal"),
+            "worker_container": stack.container("orchestration", "worker"),
+            "relay_container": stack.container("orchestration", "callback-relay"),
+            "docling_container": stack.container("parsing", "docling-serve"),
+            "redis_container": stack.container("parsing", "redis"),
+        }
 
 
 @pytest.fixture
@@ -131,7 +88,7 @@ def relay_down(stacks):
             yield
         finally:
             subprocess.run(["docker", "start", relay], check=True)
-            _wait_healthy(relay, timeout=60)
+            wait_healthy(relay, timeout=60)
 
     return down
 
@@ -148,17 +105,17 @@ def wrong_relay_token(stacks):
         relay = stacks["relay_container"]
 
         def recreate(token_env: dict) -> None:
-            _compose(
-                stacks["temporal_project"],
-                stacks["temporal_files"],
+            stacks["stack"].compose(
+                "orchestration",
+                ORCHESTRATION_FILES,
                 "up",
                 "-d",
                 "--no-deps",
                 "--force-recreate",
                 "callback-relay",
-                env={**stacks["temporal_env"], **token_env},
+                env=token_env,
             )
-            _wait_healthy(relay, timeout=60)
+            wait_healthy(relay, timeout=60)
 
         recreate({"CALLBACK_TOKEN": "not-the-workers-token"})
         try:
@@ -216,7 +173,7 @@ def docling_loses(stacks, redis_cli):
         assert keys, f"no Redis records for task {task_id}"
         redis_cli("DEL", *keys)
         subprocess.run(["docker", "start", docling], check=True)
-        _wait_healthy(docling, timeout=300)
+        wait_healthy(docling, timeout=300)
 
     return lose
 
@@ -226,7 +183,7 @@ def restart_temporal(stacks):
     def restart() -> None:
         temporal = stacks["temporal_container"]
         subprocess.run(["docker", "restart", temporal], check=True)
-        _wait_healthy(temporal, timeout=120)
+        wait_healthy(temporal, timeout=120)
 
     return restart
 
@@ -251,10 +208,11 @@ async def temporal_client(stacks) -> Client:
 
 @pytest.fixture(scope="session")
 def s3(stacks):
-    # Same credentials as the worker's ORCH_S3_* env in the Temporal stack.
+    # The orchestration project's MinIO user -- the same key as the worker's
+    # ORCH_S3_* env in orchestration/docker-compose.yml.
     return boto3.client(
         "s3",
-        endpoint_url="http://localhost:9000",
-        aws_access_key_id="minioadmin",
-        aws_secret_access_key="minioadmin123",
+        endpoint_url=stacks["stack"].minio_url,
+        aws_access_key_id="orchestration",
+        aws_secret_access_key="orchestration-dev-secret",
     )

@@ -2,3 +2,14 @@
 # Copyright (c) 2026, Dror Kabely
 # -------------------------------------
 #
+
+load("@rules_python//python:defs.bzl", "py_library")
+
+# Brings the repo's Compose projects up and down for a Docker test suite (see
+# its docstring). Imported as `tools.testing.compose_stack`.
+py_library(
+    name = "compose_stack",
+    testonly = True,
+    srcs = ["compose_stack.py"],
+    visibility = ["//visibility:public"],
+)

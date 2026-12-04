@@ -174,8 +174,8 @@ def test_result_delivery_cleans_up_s3_and_redis_after_fetch(
     # suite exercises -- connects to both independently of the facade so
     # it's observing the effect from the outside, the same way any other
     # client of this infrastructure would.
-    before_input = _list_all_keys(s3_client, "docling-input")
-    before_output = _list_all_keys(s3_client, "docling-output")
+    before_input = _list_all_keys(s3_client, "parsing-input")
+    before_output = _list_all_keys(s3_client, "parsing-output")
 
     submit = facade_client.post(
         "/v1/convert/file/async",
@@ -201,8 +201,8 @@ def test_result_delivery_cleans_up_s3_and_redis_after_fetch(
         time.sleep(0.5)
 
     assert redis_client.get(f"facade:task:{task_id}") is None
-    assert _list_all_keys(s3_client, "docling-input") == before_input
-    assert _list_all_keys(s3_client, "docling-output") == before_output
+    assert _list_all_keys(s3_client, "parsing-input") == before_input
+    assert _list_all_keys(s3_client, "parsing-output") == before_output
 
 
 def test_multi_format_reconstruction_against_real_output(facade_client, docling_client):

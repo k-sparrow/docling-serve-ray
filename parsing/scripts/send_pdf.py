@@ -28,11 +28,11 @@ TENANT_ID = "test-tenant"
 MINIO_ENDPOINT_HOST = "http://localhost:9000"
 # docling-serve's Ray cluster (ray-worker container) -> MinIO, via compose DNS.
 MINIO_ENDPOINT_INTERNAL = "minio:9000"
-MINIO_ACCESS_KEY = "minioadmin"
-MINIO_SECRET_KEY = "minioadmin123"
+MINIO_ACCESS_KEY = "parsing"
+MINIO_SECRET_KEY = "parsing-dev-secret"
 
-INPUT_BUCKET = "docling-input"
-OUTPUT_BUCKET = "docling-output"
+INPUT_BUCKET = "parsing-input"
+OUTPUT_BUCKET = "parsing-output"
 INPUT_PREFIX = "incoming/"
 OUTPUT_PREFIX = "processed/"
 

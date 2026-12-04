@@ -223,7 +223,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     convert = sub.add_parser("convert", help="convert every object under a prefix")
-    convert.add_argument("--bucket", default="docling-input")
+    convert.add_argument("--bucket", default="orchestration-input")
     convert.add_argument("--prefix", required=True)
     convert.add_argument(
         "--to-formats",
@@ -238,7 +238,7 @@ def main() -> None:
     chunk = sub.add_parser(
         "chunk", help="chunk the existing conversion of every object under a prefix"
     )
-    chunk.add_argument("--bucket", default="docling-input")
+    chunk.add_argument("--bucket", default="orchestration-input")
     chunk.add_argument("--prefix", required=True)
     chunk.add_argument(
         "--chunking-options",
