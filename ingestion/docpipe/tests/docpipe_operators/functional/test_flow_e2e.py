@@ -15,6 +15,7 @@ Proves, against the installed docling-pipelines rather than our reading of it:
 from __future__ import annotations
 
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,7 +27,9 @@ from moto import mock_aws
 BUCKET = "orchestration-output"
 DIM = 8
 COLLECTION = "docling_chunks"
-OPERATORS_DIR = Path(__file__).resolve().parents[1]
+# The operators the image ships (its DOCPIPE_CUSTOM_OPERATORS); these tests run
+# inside the image, through test_operators_in_image.
+OPERATORS_DIR = Path(os.environ["DOCPIPE_CUSTOM_OPERATORS"])
 
 
 class _Embeddings(BaseHTTPRequestHandler):

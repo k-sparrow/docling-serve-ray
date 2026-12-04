@@ -15,4 +15,5 @@ container_structure_test(
     configs = ["structure_test.yaml"],
     image = "//ingestion/docpipe/src/image:image",
     tags = ["manual"],
+    visibility = ["//ingestion/docpipe:__pkg__"],
 )

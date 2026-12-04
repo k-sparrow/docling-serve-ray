@@ -24,6 +24,7 @@ Status: a proof of concept. The image isn't part of `//:load.all`,
 bazel build //ingestion/docpipe/src/image:image                        # OCI layout (cold: ~2.5 min, Docker + network)
 bazel run   //ingestion/docpipe/src/image:tarball                      # docker load as docling-serve-ray-docpipe:{bazel,latest}
 bazel test  //ingestion/docpipe/tests/image/structural:structure_test
+bazel test  //ingestion/docpipe:test.docker                            # structure test + operator tests inside the image (after :tarball)
 bazel build //ingestion/docpipe/src/docpipe_operators:operators.pkg    # just the operators layer: no Docker
 ```
 
@@ -368,9 +369,11 @@ These are smoke numbers, not a benchmark.
 4. **Rebuild and test:** `bazel build //ingestion/docpipe/src/image:image`, then
    `bazel test //ingestion/docpipe/tests/image/structural:structure_test`.
 5. **Re-check the operator against the new release.** It uses docling-pipelines
-   internals (`AbstractOperator`, metrics keys, `chunked_content`'s shape), and
-   its unit tests aren't Bazel targets yet. The last check ran them ad hoc
-   inside the image, with pytest and moto installed into a throwaway container.
+   internals (`AbstractOperator`, metrics keys, `chunked_content`'s shape).
+   After `bazel run //ingestion/docpipe/src/image:tarball`, run
+   `bazel test //ingestion/docpipe:test.docker`: its operator tests run inside
+   the image, against the operator it ships, with pinned pytest and moto
+   installed into a throwaway container.
 
 ## Gotchas
 
