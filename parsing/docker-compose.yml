@@ -127,6 +127,14 @@ services:
       DOCLING_SERVE_ENG_RAY_ADDRESS: "ray://ray-head:10001"
       DOCLING_SERVE_ENG_RAY_NAMESPACE: "docling"
       DOCLING_SERVE_ENG_RAY_REDIS_URL: "redis://redis:6379/"
+      # Never start a Ray of its own. When the first ray:// connection fails
+      # (the head is slow to start the client's session), jobkit's supervisor
+      # calls serve.status(), and Ray Serve runs a bare ray.init(), which
+      # without RAY_ADDRESS starts a local Ray in this container and deploys
+      # the converter there: no GPU, and no route to s3. "auto" makes that
+      # call fail instead, so jobkit reconnects to ray-head. jobkit's own
+      # ray.init passes the address above, which takes precedence.
+      RAY_ADDRESS: "auto"
 
       # Autoscaling: pinned to exactly 1 warm converter replica (10GB VRAM budget)
       DOCLING_SERVE_ENG_RAY_MIN_ACTORS: "1"
