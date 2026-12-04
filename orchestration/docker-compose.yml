@@ -15,8 +15,8 @@
 #   docker compose -f orchestration/docker-compose.yml up -d
 #
 # Images are official and pinned by digest, except the worker and the relay
-# (`bazel run //orchestration:tarball`, `bazel run
-# //orchestration/callback_relay:tarball`). temporalio/auto-setup is not
+# (`bazel run //orchestration/src/orchestration:tarball`, `bazel run
+# //orchestration/src/callback_relay:tarball`). temporalio/auto-setup is not
 # used: it stopped being published at 1.29.x while the server moved on, so
 # schema setup is an explicit admin-tools one-shot instead -- the same
 # split Temporal's own reference compose (temporalio/samples-server) uses.
@@ -164,7 +164,7 @@ services:
       - "127.0.0.1:${TEMPORAL_UI_HOST_PORT:-8080}:8080"
 
   callback-relay:
-    # Built via `bazel run //orchestration/callback_relay:tarball`. docling-serve's Ray
+    # Built via `bazel run //orchestration/src/callback_relay:tarball`. docling-serve's Ray
     # workers POST each task's completion here; the relay turns it into the
     # task_completed signal of the workflow named in the callback URL.
     # Stateless, so it may run several replicas. Deliberately not published
@@ -191,7 +191,7 @@ services:
       - parsing-api
 
   worker:
-    # Built via `bazel run //orchestration:tarball` (Bazel only).
+    # Built via `bazel run //orchestration/src/orchestration:tarball` (Bazel only).
     image: docling-serve-ray-orchestration:latest
     depends_on:
       temporal-namespace:
@@ -201,7 +201,7 @@ services:
     restart: unless-stopped
     # Exactly one replica: the submit queue's concurrency limit of 1 is
     # per-process, and serial submission is what keeps docling-serve's
-    # non-atomic queue counter honest (see orchestration/models.py).
+    # non-atomic queue counter honest (see orchestration/src/orchestration/models.py).
     deploy:
       replicas: 1
     # Room for both of the worker's shutdowns (worker.py GRACEFUL_SHUTDOWN,

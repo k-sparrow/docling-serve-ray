@@ -14,7 +14,7 @@ import (
 
 	"go.temporal.io/api/serviceerror"
 
-	"github.com/k-sparrow/docling-serve-ray/orchestration/callback_relay/relay"
+	"github.com/k-sparrow/docling-serve-ray/orchestration/src/callback_relay/relay"
 )
 
 const token = "s3cret"

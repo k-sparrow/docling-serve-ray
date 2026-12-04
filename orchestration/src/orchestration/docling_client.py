@@ -1,7 +1,7 @@
 """Request shapes for docling-serve's async S3-batch API.
 
 Same S3Coordinates/S3Target body the facade submits (see
-parsing/facade/service.py:submit_file_upload), minus the facade's own upload step:
+parsing/src/facade/service.py:submit_file_upload), minus the facade's own upload step:
 inputs here are objects already sitting in S3.
 """
 
@@ -79,7 +79,7 @@ def _batch_body(
         # "options", not "convert_options": BatchConvertSourcesRequest has no
         # convert_options field, and an unknown key is silently ignored
         # (falling back to to_formats=["md"]) rather than rejected. See the
-        # matching note in parsing/facade/service.py.
+        # matching note in parsing/src/facade/service.py.
         "options": options,
         "callbacks": callbacks,
     }

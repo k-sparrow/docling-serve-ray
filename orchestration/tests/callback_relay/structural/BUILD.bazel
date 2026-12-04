@@ -3,5 +3,19 @@
 # -------------------------------------
 #
 
-# Referenced by //orchestration/callback_relay:structure_test's container_structure_test config.
-exports_files(["structure_test.yaml"])
+load("@aspect_bazel_lib//lib:testing.bzl", "assert_archive_contains")
+load("@container_structure_test//:defs.bzl", "container_structure_test")
+
+# Pins the binary's path inside the layer -- the image's entrypoint and the
+# compose healthcheck both depend on it.
+assert_archive_contains(
+    name = "test_app_layer",
+    archive = "//orchestration/src/callback_relay:app_layer.tar",
+    expected = ["callback_relay"],
+)
+
+container_structure_test(
+    name = "structure_test",
+    configs = ["structure_test.yaml"],
+    image = "//orchestration/src/callback_relay:transitioned_image",
+)

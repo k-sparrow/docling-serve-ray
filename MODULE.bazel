@@ -75,7 +75,7 @@ uv.configure(version = "0.11.24")
 # guide points to (aspect-build/bazel-examples/oci_python_image) and Artemis
 # uses: the binary runs from a venv over rules_python's hermetic interpreter
 # and @pip's wheels, and the image gets it as separate interpreter /
-# site-packages / app layers. Used by the facade (parsing/facade) and the
+# site-packages / app layers. Used by the facade (parsing/src/facade) and the
 # orchestration worker (orchestration); rules_python stays the toolchain
 # and pip provider.
 # 1.8.4, as in Artemis, is the newest that loads on our Bazel 8.0.1 (checked):
@@ -84,7 +84,7 @@ uv.configure(version = "0.11.24")
 bazel_dep(name = "aspect_rules_py", version = "1.8.4")
 
 # ------------------ GO ------------------------------------------------------
-# The callback relay (orchestration/callback_relay). The root go.mod is the single
+# The callback relay (orchestration/src/callback_relay). The root go.mod is the single
 # source of truth: the SDK version comes from its `toolchain` directive and
 # the dependency set from its requires (hash-pinned by go.sum). Both are
 # fetched hermetically -- a Go installed on the host is never used. After
@@ -112,7 +112,7 @@ oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
 # Pinned by digest, not just tag, for reproducibility. v1.36.0 is the first
 # release shipping docling-jobkit 3.8.1, which carries the upstream
 # DocumentChunk pickling fix this repo used to patch in itself (see
-# parsing/patches/docling_serve/BUILD.bazel).
+# parsing/src/patches/docling_serve/BUILD.bazel).
 oci.pull(
     name = "docling-serve-cu128",
     digest = "sha256:68f9c77470225a154622b7a05c2660a22ab74ac12ccf3efee1a92588d0213b41",
@@ -127,7 +127,7 @@ use_repo(oci, "docling-serve-cu128", "docling-serve-cu128_linux_amd64")
 # suite (parsing/tests/integration, parsing/tests/e2e) patches and runs this image instead
 # of docling-serve-cu128 -- same app.py patch, same version, just a
 # different torch/onnxruntime backend underneath. See
-# parsing/patches/docling_serve/BUILD.bazel's `:tarball.cpu`.
+# parsing/src/patches/docling_serve/BUILD.bazel's `:tarball.cpu`.
 oci.pull(
     name = "docling-serve-cpu",
     digest = "sha256:225c8586e20d5d0fc6811a9e0e044fa602bcc4393f00389009bad42d6787b58f",
@@ -160,7 +160,7 @@ oci.pull(
 )
 use_repo(oci, "nginx_alpine", "nginx_alpine_linux_amd64")
 
-# Base for the Go callback relay (orchestration/callback_relay): no shell, package
+# Base for the Go callback relay (orchestration/src/callback_relay): no shell, package
 # manager or libc -- only CA certs, tzdata and the nonroot (65532) user. The
 # relay is a pure-Go static binary, so it needs nothing more.
 oci.pull(

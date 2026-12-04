@@ -1,6 +1,6 @@
 // Package relay turns docling-serve's task-completion callbacks into the
 // Temporal signal that wakes the ConvertDocumentWorkflow sleeping on that
-// task (orchestration/workflows.py).
+// task (orchestration/src/orchestration/workflows.py).
 //
 // The worker registers one callback per submit, addressed to
 // /v1/callbacks/{workflow id}, so the relay needs no state of its own: the

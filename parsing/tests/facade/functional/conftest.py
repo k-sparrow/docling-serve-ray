@@ -13,7 +13,7 @@ from facade.dependencies import (
     get_settings,
 )
 from facade.main import app
-from facade.tests.functional.fakes import FakeRedis, FakeS3Client
+from fakes import FakeRedis, FakeS3Client
 
 
 @pytest.fixture

@@ -41,7 +41,7 @@ RustFS replaced MinIO, whose server, Kubernetes operator and `mc` CLI are archiv
 - docling-serve holds no S3 keys. Its Ray workers use the key each request carries, so a conversion submitted by orchestration reads and writes orchestration's buckets, and one submitted by the facade reads and writes parsing's.
 - Set each secret in the environment of both `infra` and the project that uses it; outside local development, override all of them and the root user.
 - The policies are plain AWS IAM JSON (in [docker-compose.yml](docker-compose.yml)), so they carry over to any S3 store that takes IAM policies.
-- Enforced by `//infra/tests:test_s3_policies` (Docker).
+- Enforced by `//infra/tests/integration:test_s3_policies` (Docker).
 
 ## Networks
 
@@ -57,7 +57,7 @@ RustFS replaced MinIO, whose server, Kubernetes operator and `mc` CLI are archiv
 - `parsing-api` is parsing's API, not infra: orchestration's worker calls `docling-serve:5001` on it, and parsing's `ray-worker` (which runs the conversions) calls orchestration's `callback-relay:8080` back on it.
 - Every database stays on its own project's default network.
 - The test suites set `INFRA_NETWORK_PREFIX` and `PARSING_API_NETWORK` per suite, so they never collide with a running dev stack.
-- Enforced by `//infra/tests:topology_test` (static, in `bazel test //...`): a new cross-project connection is an edit to its table, on purpose.
+- Enforced by `//infra/tests/compose:topology_test` (static, in `bazel test //...`): a new cross-project connection is an edit to its table, on purpose.
 
 ## Moving off this compose file
 

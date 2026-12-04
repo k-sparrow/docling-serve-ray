@@ -16,7 +16,7 @@ pillow  # orchestration/tests/system: renders the OCR-bound fixture PDF
 pydantic-settings  # facade, orchestration
 pytest  # tests
 pytest-asyncio  # tests
-pyyaml  # tests: //infra/tests:topology_test reads the compose files
+pyyaml  # tests: //infra/tests/compose:topology_test reads the compose files
 python-multipart  # facade
 redis  # facade
 temporalio  # orchestration

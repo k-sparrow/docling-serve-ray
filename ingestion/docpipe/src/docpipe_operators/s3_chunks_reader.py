@@ -360,7 +360,7 @@ class S3ChunksReaderOperator(AbstractOperator):
                 # The list fields are json, which Milvus stores as JSON. In
                 # OpenSearch json becomes an `object` field, which rejects a
                 # list of strings or ints, so an OpenSearch flow re-types them
-                # in its schema template (ingestion/docpipe/flows/).
+                # in its schema template (ingestion/docpipe/src/flows/).
                 _C.CHUNK_SEQUENCE_NUMBER: feature(
                     "Chunk Index",
                     "docling chunk_index",

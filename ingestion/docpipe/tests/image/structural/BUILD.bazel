@@ -9,10 +9,10 @@ load("@container_structure_test//:defs.bzl", "container_structure_test")
 # operators layer. `manual`, like the image itself: building it runs BuildX
 # against the host's Docker daemon, with network, for minutes on a cold
 # cache, so a plain `bazel test //...` sweep skips it.
-#   bazel test //ingestion/docpipe/tests/structural:structure_test
+#   bazel test //ingestion/docpipe/tests/image/structural:structure_test
 container_structure_test(
     name = "structure_test",
     configs = ["structure_test.yaml"],
-    image = "//ingestion/docpipe:image",
+    image = "//ingestion/docpipe/src/image:image",
     tags = ["manual"],
 )

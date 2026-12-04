@@ -18,10 +18,10 @@ py_library(
     # __init__.py (like the other top-level tests/ dirs): a package here
     # would have to be named `orchestration...` and shadow the real one.
     imports = ["."],
-    visibility = ["//orchestration/tests/functional:__subpackages__"],
+    visibility = ["//orchestration/tests/orchestration/functional:__subpackages__"],
     deps = [
-        "//orchestration:orchestration_lib",
-        "//orchestration:worker_lib",
+        "//orchestration/src/orchestration:orchestration_lib",
+        "//orchestration/src/orchestration:worker_lib",
         requirement("httpx"),
         requirement("pytest"),
         requirement("pytest-asyncio"),
@@ -34,7 +34,7 @@ py_test(
     tags = ["unit"],
     deps = [
         ":conftest",
-        "//orchestration:orchestration_lib",
+        "//orchestration/src/orchestration:orchestration_lib",
         requirement("httpx"),
     ],
 )
@@ -45,7 +45,7 @@ py_test(
     tags = ["unit"],
     deps = [
         ":conftest",
-        "//orchestration:orchestration_lib",
+        "//orchestration/src/orchestration:orchestration_lib",
         requirement("docling-slim"),
     ],
 )
@@ -60,7 +60,7 @@ py_test(
     tags = ["unit"],
     deps = [
         ":conftest",
-        "//orchestration:orchestration_lib",
+        "//orchestration/src/orchestration:orchestration_lib",
     ],
 )
 
@@ -72,7 +72,7 @@ py_test(
     tags = ["unit"],
     deps = [
         ":conftest",
-        "//orchestration:orchestration_lib",
+        "//orchestration/src/orchestration:orchestration_lib",
     ],
 )
 
@@ -84,7 +84,7 @@ py_test(
     tags = ["unit"],
     deps = [
         ":conftest",
-        "//orchestration:orchestration_lib",
+        "//orchestration/src/orchestration:orchestration_lib",
     ],
 )
 
@@ -94,6 +94,6 @@ py_test(
     tags = ["unit"],
     deps = [
         ":conftest",
-        "//orchestration:starter_lib",
+        "//orchestration/src/orchestration:starter_lib",
     ],
 )

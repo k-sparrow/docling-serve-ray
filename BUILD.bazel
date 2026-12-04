@@ -76,11 +76,11 @@ buildifier(
 multirun(
     name = "load.all",
     commands = [
-        "//parsing/patches/docling_serve:tarball",
-        "//parsing/facade:tarball",
-        "//parsing/nginx:tarball",
-        "//orchestration:tarball",
-        "//orchestration/callback_relay:tarball",
+        "//parsing/src/patches/docling_serve:tarball",
+        "//parsing/src/facade:tarball",
+        "//parsing/src/nginx:tarball",
+        "//orchestration/src/orchestration:tarball",
+        "//orchestration/src/callback_relay:tarball",
     ],
 )
 
@@ -108,11 +108,11 @@ multirun(
 multirun(
     name = "push.all",
     commands = [
-        "//parsing/patches/docling_serve:push",
-        "//parsing/facade:push",
-        "//parsing/nginx:push",
-        "//orchestration:push",
-        "//orchestration/callback_relay:push",
+        "//parsing/src/patches/docling_serve:push",
+        "//parsing/src/facade:push",
+        "//parsing/src/nginx:push",
+        "//orchestration/src/orchestration:push",
+        "//orchestration/src/callback_relay:push",
     ],
 )
 
@@ -129,10 +129,10 @@ test_suite(
     # has.
     tags = ["manual"],
     tests = [
-        "//infra/tests:test_s3_policies",
+        "//infra/tests/integration:test_s3_policies",
         "//orchestration/tests/system:test_temporal_orchestration",
-        "//parsing/patches/docling_serve/tests/functional:test_patch_is_imported",
         "//parsing/tests/e2e:test_stack",
         "//parsing/tests/integration:test_facade_docling_serve",
+        "//parsing/tests/patches/docling_serve/functional:test_patch_is_imported",
     ],
 )

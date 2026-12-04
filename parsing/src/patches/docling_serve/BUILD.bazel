@@ -14,7 +14,7 @@ broke every S3-source batch conversion under Ray's cross-replica pickling --
 see //upstream-issue-draft.md). That fix landed upstream as
 docling-project/docling-jobkit#263 (jobkit v3.8.1, first shipped in
 docling-serve v1.36.0), so the overlay was dropped; the structure test in
-//parsing/patches/docling_serve/tests/structural keeps asserting the base image still
+//parsing/tests/patches/docling_serve/structural keeps asserting the base image still
 has it, so a future base bump can't silently regress it.
 
 See ./Containerfile for the plain `docker build` equivalent (kept as the
@@ -76,7 +76,7 @@ oci_image(
     tars = [":app.py.pkg"],
 )
 
-# bazel run //parsing/patches/docling_serve:tarball
+# bazel run //parsing/src/patches/docling_serve:tarball
 # loads the patched image into the local Docker daemon as:
 #   docling-serve-ray-patched:v1.36.0-bazel
 #   docling-serve-ray-patched:latest
@@ -89,7 +89,7 @@ oci_load(
     ],
 )
 
-# bazel run //parsing/patches/docling_serve:push
+# bazel run //parsing/src/patches/docling_serve:push
 # Pushes the GPU image to GHCR -- run in CI only (see
 # .github/workflows/ci.yml's push-images job), after tests pass, on push to
 # main. The CI-only :image.cpu variant is never pushed -- it's test
@@ -101,7 +101,7 @@ oci_push(
     repository = "ghcr.io/k-sparrow/docling-serve-ray-patched",
 )
 
-# bazel run //parsing/patches/docling_serve:tarball.cpu
+# bazel run //parsing/src/patches/docling_serve:tarball.cpu
 # loads the CI-only CPU-patched image as:
 #   docling-serve-ray-patched:v1.36.0-bazel-cpu
 oci_load(

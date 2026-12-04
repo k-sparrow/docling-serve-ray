@@ -102,11 +102,11 @@ jobs:
 
       - name: Load images (CPU-patched docling-serve, facade, nginx, orchestration worker, callback relay)
         run: |
-          bazel run //parsing/patches/docling_serve:tarball.cpu
-          bazel run //parsing/facade:tarball
-          bazel run //parsing/nginx:tarball
-          bazel run //orchestration:tarball
-          bazel run //orchestration/callback_relay:tarball
+          bazel run //parsing/src/patches/docling_serve:tarball.cpu
+          bazel run //parsing/src/facade:tarball
+          bazel run //parsing/src/nginx:tarball
+          bazel run //orchestration/src/orchestration:tarball
+          bazel run //orchestration/src/callback_relay:tarball
 
       - name: bazel test //:test.docker
         env:

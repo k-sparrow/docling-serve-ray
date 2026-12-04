@@ -143,9 +143,9 @@ flowchart TB
   paths to the facade (`/v1/convert/file`, `/v1/convert/file/async`,
   `/v1/result/*`); everything else goes straight to `docling-serve`
   unmodified, including `/v1/convert/source/batch`, which is already
-  S3-native and byte-free. Config: `parsing/nginx/nginx.conf`.
+  S3-native and byte-free. Config: `parsing/src/nginx/nginx.conf`.
 - **facade** — see [Motivation](#motivation) above. FastAPI app
-  (`parsing/facade/{main,service,dependencies,utils,schemas}.py`). Streams
+  (`parsing/src/facade/{main,service,dependencies,utils,schemas}.py`). Streams
   uploads to S3 via `aioboto3`'s async multipart `upload_fileobj` instead of
   buffering them in memory, so peak RAM per upload is bounded by the client's
   part size, not file size. Deletes its S3 objects and its own Redis record
@@ -181,7 +181,7 @@ flowchart TB
   callback relay; the worker and the relay join parsing's `parsing-api`
   network, and the worker also infra's network for orchestration. See
   [the Temporal path](#request-flow-the-temporal-path).
-- **Callback relay** (`orchestration/callback_relay/`, Go) — receives docling-serve's
+- **Callback relay** (`orchestration/src/callback_relay/`, Go) — receives docling-serve's
   task-completion callbacks on `/v1/callbacks/{workflow id}` and turns each
   into a `task_completed` signal for that workflow. Stateless: the URL names
   the workflow and the payload names the task, so it keeps no lookup table and
@@ -192,7 +192,7 @@ flowchart TB
 ## Request flow: the claim-check path
 
 Tracing `POST /v1/convert/file/async` through to `GET /v1/result/{task_id}`
-— the two routes the facade actually reworks (`parsing/facade/service.py`):
+— the two routes the facade actually reworks (`parsing/src/facade/service.py`):
 
 ```mermaid
 flowchart TD
@@ -389,21 +389,23 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   Bazel — excluded from a plain `//...` sweep, named explicitly here or via
   CI. GitHub-hosted runners have no GPU, so CI runs this suite against a
   CPU-only image variant instead (`DOCLING_COMPOSE_CPU_OVERLAY=1`, see
-  `parsing/docker-compose.cpu.yml`); locally, against real GPU hardware, it uses the unmodified
-  stack.
-- **Functional vs. structural**: tests split into `functional/` (real test
-  code) and `structural/` (`container_structure_test` YAML configs).
-  Each component keeps them in its own `tests/` (`parsing/facade/tests/`,
-  `parsing/nginx/tests/`, `parsing/patches/docling_serve/tests/`,
-  `orchestration/tests/`, `ingestion/docpipe/tests/`). The Docker suites sit
-  with the project they exercise: `infra/tests/`,
-  `parsing/tests/{integration,e2e}/` and `orchestration/tests/system/`.
-- **Patched image guard**: `//parsing:patched_image_test` reads every compose
-  file and fails if ray-head, ray-worker or docling-serve runs anything but a
+  `parsing/docker-compose.cpu.yml`); locally, against real GPU hardware, it
+  uses the unmodified stack.
+- **Layout**: every project keeps its code under `src/` and its tests under
+  `tests/`, grouped by the component they test, which mirrors `src/`:
+  `parsing/tests/facade/` tests `parsing/src/facade/`. Within a component,
+  `functional/` holds real test code and `structural/` the
+  `container_structure_test` configs for its image. Suites that span a
+  project's components sit beside them: `parsing/tests/{integration,e2e,compose}/`,
+  `orchestration/tests/system/`, `infra/tests/{integration,compose}/`. Go
+  unit tests are the one exception: Go requires them next to the package
+  they test (`orchestration/src/callback_relay/`).
+- **Patched image guard**: `//parsing/tests/compose:patched_image_test` reads
+  every compose file and fails if ray-head, ray-worker or docling-serve runs anything but a
   `docling-serve-ray-patched` tag, or if any service names an upstream
   `docling-project` image. Static, so it runs in `bazel test //...`.
-- **Topology guard**: `//infra/tests:topology_test` reads every project's
-  compose file and fails unless each shared network has exactly the members
+- **Topology guard**: `//infra/tests/compose:topology_test` reads every
+  project's compose file and fails unless each shared network has exactly the members
   [infra/README.md](../infra/README.md#networks) lists, databases stay on
   their own project's network, and no service can resolve one name from two
   projects. Also static.
@@ -423,7 +425,7 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   workflows, stopping the worker lets an in-flight submit finish, and a
   document in flight can't be dispatched twice. Callbacks are sent as the
   relay's raw JSON, pinning the signal contract from the Python side;
-  `orchestration/callback_relay/relay` pins it from the Go side. `orchestration/tests/system/` runs
+  `orchestration/src/callback_relay/relay` pins it from the Go side. `orchestration/tests/system/` runs
   both real stacks (backend + Temporal + relay): each way a workflow is woken
   (the callback, the safety poll with the relay down, a callback landing
   while no worker runs); each way docling reports trouble (an unreadable
@@ -461,7 +463,7 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   user, who owns the runfiles because the launcher creates the binary's venv
   there on every start. Not distroless: the launcher is a bash script.
 - **docling-pipelines image** (proof of concept, not in `load.all`/`push.all`
-  or CI) — `//ingestion/docpipe:image` builds docling-pipelines' own Dockerfile
+  or CI) — `//ingestion/docpipe/src/image:image` builds docling-pipelines' own Dockerfile
   with rules_buildx and layers our custom operators on it with rules_oci. See
   [ingestion/docpipe/README.md](../ingestion/docpipe/README.md) for the build tree
   and what each target does.
@@ -485,7 +487,7 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   See
   [ingestion/docpipe/README.md](../ingestion/docpipe/README.md#running-it).
 - **`Containerfile` fallback** — the patched docling-serve also has a plain
-  `docker build`-able `parsing/patches/docling_serve/Containerfile` next to its
+  `docker build`-able `parsing/src/patches/docling_serve/Containerfile` next to its
   `BUILD.bazel`, for anyone iterating without Bazel set up. The facade, the
   orchestration worker and the callback relay are built by Bazel only.
 - **`docker compose -f parsing/docker-compose.yml up`** — brings up the parsing stack against the locally

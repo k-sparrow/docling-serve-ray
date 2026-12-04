@@ -10,5 +10,5 @@ load("@container_structure_test//:defs.bzl", "container_structure_test")
 container_structure_test(
     name = "structure_test",
     configs = ["structure_test.yaml"],
-    image = "//parsing/patches/docling_serve:image",
+    image = "//parsing/src/patches/docling_serve:image",
 )

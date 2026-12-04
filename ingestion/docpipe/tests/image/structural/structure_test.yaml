@@ -1,6 +1,6 @@
 schemaVersion: "2.0.0"
 
-# //ingestion/docpipe:image: docling-pipelines v2.1.0 (built from its own
+# //ingestion/docpipe/src/image:image: docling-pipelines v2.1.0 (built from its own
 # Dockerfile) with our operators layer on top. Checks that our layer landed
 # where the env points, that the layer didn't disturb the base's runtime
 # config, and -- the part file checks can't prove -- that docling-pipelines'

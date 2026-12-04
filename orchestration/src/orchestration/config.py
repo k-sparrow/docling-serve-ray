@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     tenant_id_header: str = "X-Tenant-Id"
 
     # Where docling-serve's Ray workers reach the callback relay
-    # (orchestration/callback_relay), which turns docling's completion callback into
+    # (orchestration/src/callback_relay), which turns docling's completion callback into
     # the workflow's task_completed signal. Unset: no callback is registered
     # and workflows advance on their safety polls alone.
     callback_base_url: str | None = None

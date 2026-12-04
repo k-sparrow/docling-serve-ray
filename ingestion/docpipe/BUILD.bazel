@@ -1,0 +1,14 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+# The ingestion stack (docling-pipelines): its image (src/image) with our
+# operators (src/docpipe_operators) and flows (src/flows), Prefect, TEI and
+# OpenSearch. Code is under src/, tests under tests/.
+
+# Read by the compose checks (//parsing/tests/compose, //infra/tests/compose).
+exports_files(
+    ["docker-compose.yml"],
+    visibility = ["//visibility:public"],
+)

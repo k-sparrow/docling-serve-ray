@@ -1,11 +1,11 @@
 """Our custom docling-pipelines operators, as an image layer.
 
-//ingestion/docpipe:image adds `:operators.pkg` on top of the docling-pipelines
+//ingestion/docpipe/src/image:image adds `:operators.pkg` on top of the docling-pipelines
 base. The tar puts each operator module in OPERATORS_DIR, the directory the
 image's DOCPIPE_CUSTOM_OPERATORS points at; docling-pipelines imports every
 module there as a trusted (deployer-installed) operator.
 
-Unlike //ingestion/docpipe's targets these aren't `manual`: building the tar needs
+Unlike //ingestion/docpipe/src/image's targets these aren't `manual`: building the tar needs
 neither Docker nor the network.
 """
 
@@ -30,5 +30,5 @@ tar(
     name = "operators.pkg",
     srcs = OPERATORS,
     mtree = ":operators.mtree",
-    visibility = ["//ingestion/docpipe:__pkg__"],
+    visibility = ["//ingestion/docpipe/src/image:__pkg__"],
 )

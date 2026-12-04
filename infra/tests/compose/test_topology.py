@@ -16,7 +16,7 @@ import yaml
 def _root() -> Path:
     if "TEST_SRCDIR" in os.environ:
         return Path(os.environ["TEST_SRCDIR"]) / "_main"
-    return Path(__file__).resolve().parents[2]
+    return Path(__file__).resolve().parents[3]
 
 
 ROOT = _root()

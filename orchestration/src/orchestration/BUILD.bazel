@@ -17,9 +17,6 @@ load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 
 package(default_visibility = ["//:__subpackages__"])
 
-# Used as test data by //orchestration/tests/system.
-exports_files(["docker-compose.yml"])
-
 py_library(
     name = "orchestration_lib",
     srcs = [
@@ -91,7 +88,7 @@ py_image_layer(
 oci_image(
     name = "image",
     base = "@ubuntu",
-    entrypoint = ["/orchestration/worker"],
+    entrypoint = ["/orchestration/src/orchestration/worker"],
     tars = [":layers"],
     user = "ubuntu",
 )
@@ -102,7 +99,7 @@ platform_transition_filegroup(
     target_platform = "//tools/platforms:linux_x86_64",
 )
 
-# bazel run //orchestration:tarball
+# bazel run //orchestration/src/orchestration:tarball
 # loads the worker image into the local Docker daemon as:
 #   docling-serve-ray-orchestration:bazel
 #   docling-serve-ray-orchestration:latest
@@ -115,7 +112,7 @@ oci_load(
     ],
 )
 
-# bazel run //orchestration:push
+# bazel run //orchestration/src/orchestration:push
 # Pushes to GHCR -- run in CI only (see .github/workflows/ci.yml's
 # push-images job), after tests pass, on push to main.
 oci_push(

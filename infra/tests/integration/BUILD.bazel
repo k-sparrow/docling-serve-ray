@@ -1,0 +1,28 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+load("@pip//:requirements.bzl", "requirement")
+load("//tools/testing:pytest.bzl", py_test = "pytest_test")
+
+# The S3 permission matrix in infra/README.md, against the real S3 store.
+# Needs the Docker socket and real file paths (no sandbox), so `manual`, like
+# the other Docker suites; no GPU, so not `exclusive`.
+py_test(
+    name = "test_s3_policies",
+    srcs = ["test_s3_policies.py"],
+    data = ["//infra:docker-compose.yml"],
+    tags = [
+        "integration",
+        "local",
+        "manual",
+    ],
+    # So //:test.docker can depend on it.
+    visibility = ["//:__pkg__"],
+    deps = [
+        "//tools/testing:compose_stack",
+        requirement("boto3"),
+        requirement("botocore"),
+    ],
+)

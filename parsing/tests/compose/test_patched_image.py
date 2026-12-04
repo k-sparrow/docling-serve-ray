@@ -1,6 +1,6 @@
 """docling-serve runs our patched image, never upstream's.
 
-The patch (patches/docling_serve/app.py) registers the QueueLimitExceededError
+The patch (parsing/src/patches/docling_serve/app.py) registers the QueueLimitExceededError
 -> 429 handler upstream still lacks; an upstream tag in a compose file would
 silently drop it. Static checks over the compose files, no Docker needed.
 
@@ -21,7 +21,7 @@ DOCLING_SERVICES = ("ray-head", "ray-worker", "docling-serve")
 def _root() -> Path:
     if "TEST_SRCDIR" in os.environ:
         return Path(os.environ["TEST_SRCDIR"]) / "_main"
-    return Path(__file__).resolve().parents[1]
+    return Path(__file__).resolve().parents[3]
 
 
 ROOT = _root()

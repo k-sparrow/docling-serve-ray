@@ -1,0 +1,21 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+# The orchestration stack: the Temporal worker (src/orchestration), the
+# callback relay (src/callback_relay) and Temporal itself. Code is under src/,
+# tests under tests/.
+
+# Used as test data by //orchestration/tests/system and the compose checks.
+exports_files(
+    ["docker-compose.yml"],
+    visibility = ["//visibility:public"],
+)
+
+# The starter CLI, run on the host:
+#   bazel run //orchestration:start -- convert --prefix incoming/ --wait
+alias(
+    name = "start",
+    actual = "//orchestration/src/orchestration:start",
+)

@@ -11,7 +11,6 @@ Containerfile.
 
 load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_library")
-load("@container_structure_test//:defs.bzl", "container_structure_test")
 load("@pip//:requirements.bzl", "requirement")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 
@@ -71,7 +70,7 @@ py_image_layer(
 oci_image(
     name = "image",
     base = "@ubuntu",
-    entrypoint = ["/parsing/facade/serve"],
+    entrypoint = ["/parsing/src/facade/serve"],
     exposed_ports = ["8000/tcp"],
     tars = [":layers"],
     user = "ubuntu",
@@ -83,13 +82,7 @@ platform_transition_filegroup(
     target_platform = "//tools/platforms:linux_x86_64",
 )
 
-container_structure_test(
-    name = "structure_test",
-    configs = ["//parsing/facade/tests/structural:structure_test.yaml"],
-    image = ":transitioned_image",
-)
-
-# bazel run //parsing/facade:tarball
+# bazel run //parsing/src/facade:tarball
 # loads the facade image into the local Docker daemon as:
 #   docling-serve-ray-facade:bazel
 #   docling-serve-ray-facade:latest
@@ -102,7 +95,7 @@ oci_load(
     ],
 )
 
-# bazel run //parsing/facade:push
+# bazel run //parsing/src/facade:push
 # Pushes to GHCR -- run in CI only (see .github/workflows/ci.yml's
 # push-images job), after tests pass, on push to main.
 oci_push(

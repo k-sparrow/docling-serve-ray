@@ -41,7 +41,7 @@ CHUNKS_FORMAT = "chunks"
 # sentence-transformers/all-MiniLM-L6-v2, max_tokens from that tokenizer).
 DEFAULT_CHUNKING_OPTIONS: dict = {"chunker": "hybrid"}
 
-# Signal the callback relay (orchestration/callback_relay) sends when docling-serve
+# Signal the callback relay (orchestration/src/callback_relay) sends when docling-serve
 # reports a task finished. Part of the relay's contract, like TaskCompleted's
 # field names below.
 TASK_COMPLETED_SIGNAL = "task_completed"
