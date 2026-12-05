@@ -10,7 +10,20 @@
 # Used as test data by //orchestration/tests/system and the compose checks.
 exports_files(
     ["docker-compose.yml"],
-    visibility = ["//visibility:public"],
+    visibility = [
+        "//infra/tests/compose:__pkg__",
+        "//orchestration:__subpackages__",
+        "//parsing/tests/compose:__pkg__",
+    ],
+)
+
+# Needs the host's Docker daemon and both projects' images loaded. Part of
+# //:test.docker.
+test_suite(
+    name = "test.docker",
+    tags = ["manual"],
+    tests = ["//orchestration/tests/system:test_temporal_orchestration"],
+    visibility = ["//:__pkg__"],
 )
 
 # The starter CLI, run on the host:

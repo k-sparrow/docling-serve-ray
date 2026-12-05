@@ -6,13 +6,26 @@
 load("@container_structure_test//:defs.bzl", "container_structure_test")
 
 # The composed docling-pipelines image: base from its Dockerfile, plus our
-# operators layer. `manual`, like the image itself: building it runs BuildX
-# against the host's Docker daemon, with network, for minutes on a cold
-# cache, so a plain `bazel test //...` sweep skips it.
+# operators layer. Both tests are `manual`, like the image itself: building it
+# runs BuildX against the host's Docker daemon, with network, for minutes on a
+# cold cache, so a plain `bazel test //...` sweep skips them.
+
+# Files and metadata, read from the image tarball: no container runs, so CI
+# runs it (the ingestion job in .github/workflows/ci.yml).
 #   bazel test //ingestion/docpipe/tests/image/structural:structure_test
 container_structure_test(
     name = "structure_test",
     configs = ["structure_test.yaml"],
+    driver = "tar",
+    image = "//ingestion/docpipe/src/image:tarball.tar",
+    tags = ["manual"],
+)
+
+# docling-pipelines' loader run against our operator, in a container of the
+# loaded image. Part of //ingestion/docpipe:test.docker, which stays out of CI.
+container_structure_test(
+    name = "loader_test",
+    configs = ["loader_test.yaml"],
     image = "//ingestion/docpipe/src/image:image",
     tags = ["manual"],
     visibility = ["//ingestion/docpipe:__pkg__"],

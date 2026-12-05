@@ -12,7 +12,9 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 load("@tar.bzl", "mutate", "tar")
 
-package(default_visibility = ["//:__subpackages__"])
+# Visible only inside the project; what the repo root needs is exported
+# target by target below.
+package(default_visibility = ["//orchestration:__subpackages__"])
 
 go_library(
     name = "callback_relay_lib",
@@ -30,7 +32,6 @@ go_binary(
     name = "callback_relay",
     embed = [":callback_relay_lib"],
     pure = "on",
-    visibility = ["//visibility:public"],
 )
 
 # The go_binary as an image layer, at /callback_relay rather than its Bazel
@@ -74,6 +75,7 @@ oci_load(
         "docling-serve-ray-callback-relay:bazel",
         "docling-serve-ray-callback-relay:latest",
     ],
+    visibility = ["//:__pkg__"],
 )
 
 # bazel run //orchestration/src/callback_relay:push
@@ -84,6 +86,7 @@ oci_push(
     image = ":transitioned_image",
     remote_tags = ["latest"],
     repository = "ghcr.io/k-sparrow/docling-serve-ray-callback-relay",
+    visibility = ["//:__pkg__"],
 )
 
 go_test(

@@ -9,7 +9,9 @@ same pattern as the patched docling-serve image at
 load("@aspect_bazel_lib//lib:tar.bzl", "mtree_mutate", "mtree_spec", "tar")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 
-package(default_visibility = ["//:__subpackages__"])
+# Visible only inside the project; what the repo root needs is exported
+# target by target below.
+package(default_visibility = ["//parsing:__subpackages__"])
 
 exports_files(["nginx.conf"])
 
@@ -48,6 +50,7 @@ oci_load(
         "docling-serve-ray-nginx:bazel",
         "docling-serve-ray-nginx:latest",
     ],
+    visibility = ["//:__pkg__"],
 )
 
 # bazel run //parsing/src/nginx:push
@@ -58,4 +61,5 @@ oci_push(
     image = ":image",
     remote_tags = ["latest"],
     repository = "ghcr.io/k-sparrow/docling-serve-ray-nginx",
+    visibility = ["//:__pkg__"],
 )

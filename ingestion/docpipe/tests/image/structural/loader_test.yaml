@@ -1,0 +1,31 @@
+schemaVersion: "2.0.0"
+
+# //ingestion/docpipe/src/image:image, run: what structure_test.yaml's file
+# and metadata checks can't prove. Needs a container, so the Docker driver.
+
+commandTests:
+  # What the API and flow runner do on startup: the operator factory reads
+  # DOCPIPE_CUSTOM_OPERATORS, imports the directory, validates each class and
+  # registers it. A broken import or a failed loader check leaves
+  # s3_chunks_reader unresolved (None), and the line below never prints.
+  # (DOCPIPE_ENABLE_CUSTOM_OPERATORS can't be tested this way: v2.1.0 ignores
+  # it. structure_test.yaml's metadata test pins its value.)
+  - name: "docling-pipelines loads s3_chunks_reader as a custom Ingest operator"
+    command: "python"
+    args:
+      - "-c"
+      - |
+        from docpipe.core.orchestration.operator_factory import OperatorFactoryProvider
+        cls = OperatorFactoryProvider.get_operator_factory(orchestrator="python").get_operator(operator_name="s3_chunks_reader")
+        errors, warnings = [], []
+        cls({"bucket": "b", "region": "us-east-1"}).validate(errors, warnings, [])
+        print(f"resolved category={getattr(cls.category, 'value', cls.category)} owner={cls.owner} errors={errors} warnings={warnings}")
+    expectedOutput:
+      - "resolved category=Ingest owner=custom errors=\\[\\] warnings=\\[\\]"
+
+  # The operator's own third-party imports, from the base image's venv: it
+  # ships as a bare .py with no dependencies of its own.
+  - name: "operator dependencies are in the base venv"
+    command: "python"
+    args: ["-c", "import boto3, botocore, pyarrow; print('deps ok')"]
+    expectedOutput: ["deps ok"]

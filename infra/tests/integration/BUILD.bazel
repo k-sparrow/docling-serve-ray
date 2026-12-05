@@ -19,7 +19,7 @@ py_test(
         "manual",
     ],
     # So //:test.docker can depend on it.
-    visibility = ["//:__pkg__"],
+    visibility = ["//infra:__pkg__"],
     deps = [
         "//tools/testing:compose_stack",
         requirement("boto3"),

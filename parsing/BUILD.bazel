@@ -5,11 +5,34 @@
 
 # The parsing stack: Redis, Ray, the patched docling-serve, the facade and
 # nginx (the S3 store is infra's). Code is under src/, tests under tests/.
-# docker-compose.yml is read by parsing/tests/{integration,e2e,compose},
-# orchestration/tests/system and //infra/tests/compose:topology_test; the CPU
-# overlay (opt-in via DOCLING_COMPOSE_CPU_OVERLAY) swaps in the patched
-# image's -cpu variant for GPU-less CI runners.
-exports_files([
-    "docker-compose.yml",
-    "docker-compose.cpu.yml",
-])
+# The CPU overlay (opt-in via DOCLING_COMPOSE_CPU_OVERLAY) swaps in the
+# patched image's -cpu variant for GPU-less CI runners.
+exports_files(
+    ["docker-compose.yml"],
+    visibility = [
+        "//infra/tests/compose:__pkg__",
+        "//orchestration/tests/system:__pkg__",
+        "//parsing:__subpackages__",
+    ],
+)
+
+exports_files(
+    ["docker-compose.cpu.yml"],
+    visibility = [
+        "//orchestration/tests/system:__pkg__",
+        "//parsing:__subpackages__",
+    ],
+)
+
+# Need the host's Docker daemon and the images loaded (see the CI workflow).
+# Part of //:test.docker.
+test_suite(
+    name = "test.docker",
+    tags = ["manual"],
+    tests = [
+        "//parsing/tests/e2e:test_stack",
+        "//parsing/tests/integration:test_facade_docling_serve",
+        "//parsing/tests/patches/docling_serve/functional:test_patch_is_imported",
+    ],
+    visibility = ["//:__pkg__"],
+)

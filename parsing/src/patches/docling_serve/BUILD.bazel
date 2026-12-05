@@ -24,7 +24,9 @@ non-Bazel fallback).
 load("@aspect_bazel_lib//lib:tar.bzl", "mtree_mutate", "mtree_spec", "tar")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 
-package(default_visibility = ["//:__subpackages__"])
+# Visible only inside the project; what the repo root needs is exported
+# target by target below.
+package(default_visibility = ["//parsing:__subpackages__"])
 
 # NOT the site-packages path: docling_serve is installed *editable* (PEP 660,
 # via __editable__.docling_serve-1.36.0.pth ->
@@ -87,6 +89,7 @@ oci_load(
         "docling-serve-ray-patched:v1.36.0-bazel",
         "docling-serve-ray-patched:latest",
     ],
+    visibility = ["//:__pkg__"],
 )
 
 # bazel run //parsing/src/patches/docling_serve:push
@@ -99,6 +102,7 @@ oci_push(
     image = ":image",
     remote_tags = ["latest"],
     repository = "ghcr.io/k-sparrow/docling-serve-ray-patched",
+    visibility = ["//:__pkg__"],
 )
 
 # bazel run //parsing/src/patches/docling_serve:tarball.cpu

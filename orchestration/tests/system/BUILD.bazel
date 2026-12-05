@@ -8,7 +8,10 @@ load("@rules_python//python:defs.bzl", "py_library")
 load("//tools/testing:pytest.bzl", py_test = "pytest_test")
 
 # Also read by //parsing/tests/compose:patched_image_test.
-exports_files(["docker-compose.override.yml"])
+exports_files(
+    ["docker-compose.override.yml"],
+    visibility = ["//parsing/tests/compose:__pkg__"],
+)
 
 py_library(
     name = "conftest",
@@ -56,7 +59,7 @@ py_test(
         "manual",
     ],
     # So //:test.docker can depend on it.
-    visibility = ["//:__pkg__"],
+    visibility = ["//orchestration:__pkg__"],
     deps = [
         ":conftest",
         "//orchestration/src/orchestration:orchestration_lib",
