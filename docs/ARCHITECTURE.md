@@ -368,17 +368,19 @@ bazel run //orchestration:start -- chunk --prefix incoming/ \
 ## Testing
 
 ```bash
-bazel test //...              # fast, hermetic — no Docker needed
-bazel test //:test.docker     # Docker-dependent — needs a real daemon
+bazel test //...                    # no compose stacks
+bazel test //:test.docker           # every project's Docker suite: //infra, //parsing, //orchestration:test.docker
 ```
 
-- **`bazel test //...`** — container structure tests (build each OCI image,
-  assert on its filesystem/entrypoint via `container_structure_test`'s tar
-  driver, no daemon needed), the Python and Go unit suites,
-  `//tools/format:format_test` (formatting check, see below) and
-  `//:gazelle_test` (Go BUILD files match the sources). All hermetic, runs
-  on every commit locally and in CI.
-- **`bazel test //:test.docker`** — the patch-import check (proves the Ray
+- **`bazel test //...`** — container structure tests (build each OCI image
+  and check its filesystem and config in Docker, `container_structure_test`'s
+  default driver), the Python and Go unit suites,
+  `//tools/format:format_test` (formatting check, see below),
+  `//:gazelle_test` (Go BUILD files match the sources) and the static compose
+  checks (patched image only, network topology). Runs on every change,
+  locally and in CI.
+- **`bazel test //:test.docker`** — the union of each project's
+  `//<project>:test.docker`: the patch-import check (proves the Ray
   pickling fix is actually the code that gets *imported* at runtime, not
   just present in the tarball — a real, distinct failure mode from a plain
   structure test), the S3 permission matrix (`infra/tests`), and the
@@ -390,7 +392,18 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   CI. GitHub-hosted runners have no GPU, so CI runs this suite against a
   CPU-only image variant instead (`DOCLING_COMPOSE_CPU_OVERLAY=1`, see
   `parsing/docker-compose.cpu.yml`); locally, against real GPU hardware, it
-  uses the unmodified stack.
+  uses the unmodified stack. CI runs each project's suite only when that
+  project, a project its suite brings up, or a root file changed.
+- **`//ingestion/docpipe:test.docker`** — the docling-pipelines image's
+  structure test (read from the image tarball with the tar driver), its
+  loader test and the operator tests (both run the image). By hand only: the
+  image takes minutes to build. CI runs the structure test alone, on changes
+  to `ingestion/`.
+- **Visibility**: each project's packages are visible only inside that
+  project. What crosses a project boundary is exported by name: images'
+  loads and pushes to the root aggregates, and compose files to the suites
+  and checks that read them. A new dependency between projects is an edit
+  to a `visibility` list.
 - **Layout**: every project keeps its code under `src/` and its tests under
   `tests/`, grouped by the component they test, which mirrors `src/`:
   `parsing/tests/facade/` tests `parsing/src/facade/`. Within a component,
@@ -462,15 +475,17 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   hermetic interpreter from the runfiles. Each runs as the non-root `ubuntu`
   user, who owns the runfiles because the launcher creates the binary's venv
   there on every start. Not distroless: the launcher is a bash script.
-- **docling-pipelines image** (proof of concept, not in `load.all`/`push.all`
-  or CI) — `//ingestion/docpipe/src/image:image` builds docling-pipelines' own Dockerfile
+- **docling-pipelines image** (proof of concept, not in `load.all`/`push.all`;
+  CI checks only its structure) — `//ingestion/docpipe/src/image:image` builds docling-pipelines' own Dockerfile
   with rules_buildx and layers our custom operators on it with rules_oci. See
   [ingestion/docpipe/README.md](../ingestion/docpipe/README.md) for the build tree
   and what each target does.
 - **Projects and bring-up order** — four Compose projects joined only by
   external networks: `infra` (S3) first, then `parsing`, then
   `orchestration`; `ingestion` needs only `infra`. A project started before
-  the one owning its networks fails at once (`network ... not found`). See
+  the one owning its networks fails at once (`network ... not found`).
+  `bazel run //:stack -- up|down|ps|logs [project...]` (`tools/stack/stack.py`)
+  runs that order, waiting for each project to be ready before the next. See
   [infra/README.md](../infra/README.md).
 - **Temporal stack** — `docker compose -f orchestration/docker-compose.yml up -d`,
   after infra and parsing (the worker and the relay join their networks). Official
@@ -498,17 +513,20 @@ bazel test //:test.docker     # Docker-dependent — needs a real daemon
   infra's. Everything else is reachable only over the Compose networks.
 - **CI/CD** (`.github/workflows/`):
   - `ci.yml` — on every PR and push to `main`: `lint` (the ruff aspect
-    above) runs first and gates `test` (`bazel test //...`) and
-    `test-docker` (the Docker-dependent suite, CPU-only), which then run in
-    parallel with each other. On push to `main`, once all three pass, also
+    above) runs first and gates `test` (`bazel test //...`) and one Docker
+    job per project (`docker-infra`, `docker-parsing`,
+    `docker-orchestration`, CPU-only, plus `image-ingestion`, the
+    docling-pipelines image's structure test), which run in parallel. A
+    Docker job runs only when `tools/ci/changed_projects.sh` finds its
+    project, a project its suite brings up, or a root file in the change; on
+    a push to `main` all of them run. On push to `main`, once all pass, also
     pushes the five production images to GHCR as `:latest`
     (`ghcr.io/k-sparrow/docling-serve-ray-{patched,facade,nginx,orchestration,callback-relay}`). The
     CI-only CPU-patched image variant is never pushed — it's test
     infrastructure, not a deployable artifact.
-  - `nightly-docker-tests.yml` — the same Docker-dependent suite again, on an
-    every-other-day cron plus manual dispatch, as an environment-drift canary
-    independent of code changes (intentionally redundant with `ci.yml`'s
-    `test-docker` job).
+  - `nightly-docker-tests.yml` — every Docker job's tests regardless of what
+    changed, on an every-other-day cron plus manual dispatch, as an
+    environment-drift canary independent of code changes.
 - **Requirements** — Docker Compose, an NVIDIA GPU with drivers + the NVIDIA
   Container Toolkit for the real stack; Bazel (via `bazelisk`) for the
   reproducible builds (required for the facade, the orchestration worker and

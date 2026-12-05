@@ -40,12 +40,13 @@ Each project reaches another only through a shared network: infra's network for 
 ## Quickstart
 
 ```bash
-# Build and load all five images (patched docling-serve, facade, nginx, orchestration worker, callback relay)
-bazel run //:load.all
-
-docker compose -f infra/docker-compose.yml up -d     # S3 (RustFS), first
-docker compose -f parsing/docker-compose.yml up
+# Build and load parsing's images, then start infra (S3) and parsing, each once
+# the one before is ready
+bazel run //:stack -- up --load parsing
+bazel run //:stack -- logs parsing -f
 ```
+
+`//:stack` runs the projects in dependency order (infra, then parsing, then orchestration; ingestion needs only infra): `up` starts the projects named and what they depend on, `down` stops the ones named (`--all` adds their dependencies, `-v` their volumes), and `ps` and `logs` show them. `bazel run //:load.all` builds and loads all five images without starting anything.
 
 Then drop some PDFs in `/tmp/docling-pdfs` and run:
 
@@ -71,10 +72,9 @@ For documents already in S3: one workflow per object, which survives worker and 
 While docling converts, the workflow sleeps and holds no worker slot. Each submit registers a callback with docling-serve; when the task finishes, the callback relay turns it into a `task_completed` signal that wakes the workflow within seconds. Callback delivery is best-effort (docling tries 3 times over about 3 s), so a safety net stays on: each time a sleep of about 5 minutes (jittered ±20%) passes without a signal, the workflow checks the task's status once. A task still in progress counts one poll and the workflow sleeps again, up to `max_safety_polls` (600, about 50 h). Both knobs are per-run fields of `ConvertInput`.
 
 ```bash
-# infra and parsing first -- the Temporal worker and relay join their networks.
-docker compose -f infra/docker-compose.yml up -d
-docker compose -f parsing/docker-compose.yml up -d
-docker compose -f orchestration/docker-compose.yml up -d
+# infra, parsing, then orchestration: the Temporal worker and relay join
+# parsing's and infra's networks.
+bazel run //:stack -- up --load orchestration
 
 # Dispatch every object under a prefix of orchestration-input (json is always
 # produced, alongside --to-formats).
@@ -104,9 +104,9 @@ bazel run //:gazelle                  # regenerate the go_* BUILD rules
 A third stack indexes the `.chunks.jsonl` files the chunk workflow writes: [docling-pipelines](https://github.com/docling-project/docling-pipelines) v2.1.0 with our `s3_chunks_reader` operator, embedding through its LiteLLM client against any OpenAI-compatible `/v1/embeddings` (here TEI serving `Alibaba-NLP/gte-large-en-v1.5` on the GPU) into OpenSearch. Prefect 3.8.4 records the runs and can farm a flow's batches out to a process work pool. Its databases are in the project's own Postgres, and it reads the chunks with an S3 user that may only read `orchestration-output/temporal/`.
 
 ```bash
-docker compose -f infra/docker-compose.yml up -d           # S3; the only stack this one needs
-bazel run //ingestion/docpipe/src/image:tarball            # docling-pipelines image + our operators
-docker compose -f ingestion/docpipe/docker-compose.yml up -d
+# infra (S3, the only project this one needs), then ingestion; --load builds the
+# docling-pipelines image with our operators first
+bazel run //:stack -- up --load ingestion
 
 ingestion/docpipe/scripts/index_chunks.py --key temporal/<bucket>/<key>/chunk/<id>/<stem>.chunks.jsonl --doc-id <stable id>
 ingestion/docpipe/scripts/index_chunks.py --prefix temporal/ --work-pool 10        # batches of 10 documents on docpipe-worker
@@ -117,9 +117,15 @@ The script uploads [ingestion/docpipe/src/flows/index_docling_chunks.json](inges
 ## Testing
 
 ```bash
-bazel test //...              # fast, hermetic: structure tests, Python and Go unit suites, format and gazelle checks
-bazel test //:test.docker     # patch-import check, S3 permissions, integration/e2e/Temporal system suites; needs a real Docker daemon and a GPU
+bazel test //...                      # structure tests, Python and Go unit suites, format, gazelle and compose checks
+bazel test //:test.docker             # every project's Docker suite below; needs a real Docker daemon and a GPU
+bazel test //parsing:test.docker      # patch-import check, integration and e2e suites
+bazel test //orchestration:test.docker  # Temporal system suite (brings up infra and parsing too)
+bazel test //infra:test.docker        # S3 permission matrix
+bazel test //ingestion/docpipe:test.docker  # docling-pipelines image: structure, loader and operator tests (by hand only)
 ```
+
+CI runs lint and `bazel test //...` on every change, and each project's Docker suite only when that project, a project its suite brings up, or a root file changed ([tools/ci/changed_projects.sh](tools/ci/changed_projects.sh)); a push to `main` and the every-other-day nightly run all of them. Of ingestion's suite, CI runs only the image's structure test, which reads the image tarball without starting a container.
 
 The Docker suites bring the projects up through [`tools/testing/compose_stack.py`](tools/testing/compose_stack.py): plain `docker compose -p` per project, in dependency order, each suite under its own project names, network names and free host ports, so a suite never collides with another or with a dev stack that's already up.
 

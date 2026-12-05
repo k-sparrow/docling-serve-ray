@@ -13,7 +13,7 @@ docker compose -f orchestration/docker-compose.yml up -d        # after parsing:
 docker compose -f ingestion/docpipe/docker-compose.yml up -d    # needs only infra
 ```
 
-Shut down in reverse. Compose has no `depends_on` across projects; instead, a project started before the one that owns its networks fails at once with `network ... declared as external, but could not be found`.
+Shut down in reverse. Compose has no `depends_on` across projects; instead, a project started before the one that owns its networks fails at once with `network ... declared as external, but could not be found`. `bazel run //:stack -- up orchestration` (or `ingestion`) runs this order for you, waiting for each project to be ready before the next, and `down --all` reverses it.
 
 ## S3
 
