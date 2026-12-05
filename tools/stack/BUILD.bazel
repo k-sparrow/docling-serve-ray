@@ -1,0 +1,14 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+load("@aspect_rules_py//py:defs.bzl", "py_binary")
+
+# `bazel run //:stack -- up orchestration`: see stack.py.
+py_binary(
+    name = "stack",
+    srcs = ["stack.py"],
+    main = "stack.py",
+    visibility = ["//:__pkg__"],
+)

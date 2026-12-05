@@ -2,9 +2,10 @@ schemaVersion: "2.0.0"
 
 # //ingestion/docpipe/src/image:image: docling-pipelines v2.1.0 (built from its own
 # Dockerfile) with our operators layer on top. Checks that our layer landed
-# where the env points, that the layer didn't disturb the base's runtime
-# config, and -- the part file checks can't prove -- that docling-pipelines'
-# own loader accepts the operator.
+# where the env points and didn't disturb the base's runtime config. Read
+# straight from the image tarball (the tar driver), so it runs no container;
+# loader_test.yaml runs the image to check that docling-pipelines' own loader
+# accepts the operator.
 
 fileExistenceTests:
   - name: "s3_chunks_reader operator is in the operators dir"
@@ -36,30 +37,3 @@ metadataTest:
   workdir: "/opt/app-root/src"
   exposedPorts: ["8080"]
   cmd: ["python", "-m", "uvicorn", "docpipe.api.main:app", "--host", "0.0.0.0", "--port", "8080"]
-
-commandTests:
-  # What the API and flow runner do on startup: the operator factory reads
-  # DOCPIPE_CUSTOM_OPERATORS, imports the directory, validates each class and
-  # registers it. A broken import or a failed loader check leaves
-  # s3_chunks_reader unresolved (None), and the line below never prints.
-  # (DOCPIPE_ENABLE_CUSTOM_OPERATORS can't be tested this way: v2.1.0 ignores
-  # it. The metadata test above pins its value.)
-  - name: "docling-pipelines loads s3_chunks_reader as a custom Ingest operator"
-    command: "python"
-    args:
-      - "-c"
-      - |
-        from docpipe.core.orchestration.operator_factory import OperatorFactoryProvider
-        cls = OperatorFactoryProvider.get_operator_factory(orchestrator="python").get_operator(operator_name="s3_chunks_reader")
-        errors, warnings = [], []
-        cls({"bucket": "b", "region": "us-east-1"}).validate(errors, warnings, [])
-        print(f"resolved category={getattr(cls.category, 'value', cls.category)} owner={cls.owner} errors={errors} warnings={warnings}")
-    expectedOutput:
-      - "resolved category=Ingest owner=custom errors=\\[\\] warnings=\\[\\]"
-
-  # The operator's own third-party imports, from the base image's venv: it
-  # ships as a bare .py with no dependencies of its own.
-  - name: "operator dependencies are in the base venv"
-    command: "python"
-    args: ["-c", "import boto3, botocore, pyarrow; print('deps ok')"]
-    expectedOutput: ["deps ok"]

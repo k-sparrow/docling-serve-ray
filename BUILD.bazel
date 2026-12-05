@@ -41,6 +41,14 @@ alias(
     actual = "//tools/format",
 )
 
+# The dev stack, every project in dependency order:
+#   bazel run //:stack -- up orchestration     # infra, parsing, orchestration
+#   bazel run //:stack -- down --all orchestration
+alias(
+    name = "stack",
+    actual = "//tools/stack",
+)
+
 # bazel run //:gazelle -- generates/updates the go_library/go_binary/go_test
 # rules from Go sources and imports (Go only: there's no Python plugin here,
 # Python BUILD files stay hand-written).
@@ -116,23 +124,15 @@ multirun(
     ],
 )
 
+# Every project's Docker suite. Not ingestion's (//ingestion/docpipe:test.docker):
+# its image is built from docling-pipelines' Dockerfile, which takes minutes,
+# so it runs by hand; CI checks that image's structure instead.
 test_suite(
     name = "test.docker",
-    # Without this, the test_suite itself (unlike its members) has no
-    # manual tag of its own, and `bazel test //...` was empirically
-    # confirmed to sweep it in anyway -- pulling in every
-    # Docker-dependent tests on every plain `//...` sweep, exactly the
-    # slow/non-hermetic default this whole `manual` convention exists to
-    # avoid. Tagging the suite itself `manual` restores the fast default
-    # sweep; naming it explicitly (`bazel test //:test.docker`) still
-    # works, same as naming any one of its manual members directly always
-    # has.
     tags = ["manual"],
     tests = [
-        "//infra/tests/integration:test_s3_policies",
-        "//orchestration/tests/system:test_temporal_orchestration",
-        "//parsing/tests/e2e:test_stack",
-        "//parsing/tests/integration:test_facade_docling_serve",
-        "//parsing/tests/patches/docling_serve/functional:test_patch_is_imported",
+        "//infra:test.docker",
+        "//orchestration:test.docker",
+        "//parsing:test.docker",
     ],
 )

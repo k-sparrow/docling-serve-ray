@@ -23,8 +23,8 @@ Status: a proof of concept. The image isn't part of `//:load.all`,
 ```sh
 bazel build //ingestion/docpipe/src/image:image                        # OCI layout (cold: ~2.5 min, Docker + network)
 bazel run   //ingestion/docpipe/src/image:tarball                      # docker load as docling-serve-ray-docpipe:{bazel,latest}
-bazel test  //ingestion/docpipe/tests/image/structural:structure_test
-bazel test  //ingestion/docpipe:test.docker                            # structure test + operator tests inside the image (after :tarball)
+bazel test  //ingestion/docpipe/tests/image/structural:structure_test  # files + config, read from the tarball (no container); what CI runs
+bazel test  //ingestion/docpipe:test.docker                            # + the loader test and operator tests, run in the image (after :tarball)
 bazel build //ingestion/docpipe/src/docpipe_operators:operators.pkg    # just the operators layer: no Docker
 ```
 
@@ -367,7 +367,8 @@ These are smoke numbers, not a benchmark.
    `docker buildx imagetools inspect registry.access.redhat.com/<image>:latest`
    and update `oci.pull`.
 4. **Rebuild and test:** `bazel build //ingestion/docpipe/src/image:image`, then
-   `bazel test //ingestion/docpipe/tests/image/structural:structure_test`.
+   `bazel test //ingestion/docpipe/tests/image/structural:structure_test` and
+   `//ingestion/docpipe/tests/image/structural:loader_test`.
 5. **Re-check the operator against the new release.** It uses docling-pipelines
    internals (`AbstractOperator`, metrics keys, `chunked_content`'s shape).
    After `bazel run //ingestion/docpipe/src/image:tarball`, run

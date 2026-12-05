@@ -14,7 +14,9 @@ load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_library
 load("@pip//:requirements.bzl", "requirement")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 
-package(default_visibility = ["//:__subpackages__"])
+# Visible only inside the project; what the repo root needs is exported
+# target by target below.
+package(default_visibility = ["//parsing:__subpackages__"])
 
 py_library(
     name = "facade_lib",
@@ -93,6 +95,7 @@ oci_load(
         "docling-serve-ray-facade:bazel",
         "docling-serve-ray-facade:latest",
     ],
+    visibility = ["//:__pkg__"],
 )
 
 # bazel run //parsing/src/facade:push
@@ -103,4 +106,5 @@ oci_push(
     image = ":transitioned_image",
     remote_tags = ["latest"],
     repository = "ghcr.io/k-sparrow/docling-serve-ray-facade",
+    visibility = ["//:__pkg__"],
 )

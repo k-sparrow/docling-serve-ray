@@ -3,9 +3,24 @@
 # -------------------------------------
 #
 
-# Shared infrastructure: the S3 store (RustFS) and one network per consuming project. No
-# images of its own -- see docker-compose.yml and README.md.
+# Shared infrastructure: the S3 store (RustFS) and one network per consuming
+# project. No images of its own -- see docker-compose.yml and README.md.
+
+# Every consumer's Docker suites bring infra up first, and the topology test
+# reads it.
 exports_files(
     ["docker-compose.yml"],
-    visibility = ["//visibility:public"],
+    visibility = [
+        "//infra:__subpackages__",
+        "//orchestration/tests/system:__pkg__",
+        "//parsing/tests:__subpackages__",
+    ],
+)
+
+# Needs the host's Docker daemon. Part of //:test.docker.
+test_suite(
+    name = "test.docker",
+    tags = ["manual"],
+    tests = ["//infra/tests/integration:test_s3_policies"],
+    visibility = ["//:__pkg__"],
 )

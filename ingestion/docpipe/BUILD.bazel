@@ -10,10 +10,13 @@
 # Read by the compose checks (//parsing/tests/compose, //infra/tests/compose).
 exports_files(
     ["docker-compose.yml"],
-    visibility = ["//visibility:public"],
+    visibility = [
+        "//infra/tests/compose:__pkg__",
+        "//parsing/tests/compose:__pkg__",
+    ],
 )
 
-# The project's Docker tests, both `manual`: the image's structure test and
+# The project's Docker tests, all `manual`: the image's structure tests and
 # the operator tests, which run inside the image. The operator tests need the
 # image loaded first (`bazel run //ingestion/docpipe/src/image:tarball`).
 test_suite(
@@ -21,6 +24,7 @@ test_suite(
     tags = ["manual"],
     tests = [
         "//ingestion/docpipe/tests/docpipe_operators/functional:test_operators_in_image",
+        "//ingestion/docpipe/tests/image/structural:loader_test",
         "//ingestion/docpipe/tests/image/structural:structure_test",
     ],
 )

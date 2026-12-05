@@ -18,7 +18,9 @@ load("@rules_buildx//buildx:defs.bzl", "buildx_build", "buildx_context_local", "
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 load("//ingestion/docpipe/src/docpipe_operators:defs.bzl", "OPERATORS_DIR")
 
-package(default_visibility = ["//:__subpackages__"])
+# Visible only inside the project; what the repo root needs is exported
+# target by target below.
+package(default_visibility = ["//ingestion/docpipe:__subpackages__"])
 
 # The Dockerfile's COPY sources, staged at their paths in the docling-pipelines
 # repository (frontend/..., src/docpipe/..., pyproject.toml, uv.lock).
@@ -91,5 +93,14 @@ oci_load(
         "docling-serve-ray-docpipe:bazel",
         "docling-serve-ray-docpipe:latest",
     ],
+    tags = ["manual"],
+)
+
+# The same image as one `docker save`-style tar, for the structure test that
+# reads it without running a container (driver = "tar").
+filegroup(
+    name = "tarball.tar",
+    srcs = [":tarball"],
+    output_group = "tarball",
     tags = ["manual"],
 )
