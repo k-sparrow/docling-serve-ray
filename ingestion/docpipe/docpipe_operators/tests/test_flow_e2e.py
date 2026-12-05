@@ -23,7 +23,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-BUCKET = "docling-output"
+BUCKET = "orchestration-output"
 DIM = 8
 COLLECTION = "docling_chunks"
 OPERATORS_DIR = Path(__file__).resolve().parents[1]

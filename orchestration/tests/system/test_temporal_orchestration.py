@@ -72,9 +72,9 @@ _NO_SAFETY_POLL = 3600
 def _upload(s3, data: bytes | None = None, name: str = "sample.pdf") -> str:
     key = f"temporal-it/{uuid.uuid4()}/{name}"
     if data is None:
-        s3.upload_file(str(_FIXTURE), "docling-input", key)
+        s3.upload_file(str(_FIXTURE), "orchestration-input", key)
     else:
-        s3.put_object(Bucket="docling-input", Key=key, Body=data)
+        s3.put_object(Bucket="orchestration-input", Key=key, Body=data)
     return key
 
 
@@ -105,8 +105,8 @@ def _scanned_pdf(pages: int) -> bytes:
 async def _start(client, key: str, **inp) -> WorkflowHandle:
     return await client.start_workflow(
         ConvertDocumentWorkflow.run,
-        ConvertInput(bucket="docling-input", key=key, to_formats=["md"], **inp),
-        id=f"convert:docling-input/{key}",
+        ConvertInput(bucket="orchestration-input", key=key, to_formats=["md"], **inp),
+        id=f"convert:orchestration-input/{key}",
         task_queue=TASK_QUEUE,
     )
 
@@ -206,7 +206,7 @@ async def test_callback_wakes_the_workflow_without_safety_polls(temporal_client,
     assert set(result.outputs) >= {"json", "md"}
     for fmt in ("json", "md"):
         for out_key in result.outputs[fmt]:
-            assert out_key.startswith(f"temporal/docling-input/{key}/convert/")
+            assert out_key.startswith(f"temporal/orchestration-input/{key}/convert/")
             head = s3.head_object(Bucket=result.output_bucket, Key=out_key)
             assert head["ContentLength"] > 0
 
@@ -405,13 +405,13 @@ async def _start_chunk(client, key: str, json_key: str) -> WorkflowHandle:
     return await client.start_workflow(
         ChunkDocumentWorkflow.run,
         ChunkInput(
-            bucket="docling-input",
+            bucket="orchestration-input",
             key=key,
             json_key=json_key,
             chunking_options=_CHUNKING,
             safety_poll_interval_seconds=_NO_SAFETY_POLL,
         ),
-        id=f"chunk:docling-input/{key}:{chunking_id(_CHUNKING)}",
+        id=f"chunk:orchestration-input/{key}:{chunking_id(_CHUNKING)}",
         task_queue=TASK_QUEUE,
     )
 
@@ -430,7 +430,7 @@ async def test_chunking_a_conversion_writes_chunks_to_s3(temporal_client, s3):
     assert (result.submissions, result.safety_polls) == (1, 0)
     assert await _signals(handle) >= 1
     assert result.chunks_key.startswith(
-        f"temporal/docling-input/{key}/chunk/{chunking_id(_CHUNKING)}/"
+        f"temporal/orchestration-input/{key}/chunk/{chunking_id(_CHUNKING)}/"
     )
     assert result.chunks_key.endswith(".chunks.jsonl")
     body = s3.get_object(Bucket=result.output_bucket, Key=result.chunks_key)["Body"]
@@ -446,7 +446,7 @@ async def test_chunking_a_conversion_writes_chunks_to_s3(temporal_client, s3):
 
 async def test_chunking_a_json_that_is_not_there_fails(temporal_client, s3):
     key = _upload(s3)
-    missing = f"temporal/docling-input/{key}/convert/nope/{uuid.uuid4()}.json"
+    missing = f"temporal/orchestration-input/{key}/convert/nope/{uuid.uuid4()}.json"
 
     handle = await _start_chunk(temporal_client, key, missing)
     with pytest.raises(WorkflowFailureError) as exc:

@@ -283,12 +283,13 @@ the image as an indexing service for the chunk workflow's output (README:
 "Indexing with docling-pipelines"):
 
 ```
-.chunks.jsonl in MinIO ─► s3_chunks_reader ─► embeddings (LiteLLM ─► TEI /v1/embeddings) ─► vectordb (OpenSearch)
+.chunks.jsonl in S3 ─► s3_chunks_reader ─► embeddings (LiteLLM ─► TEI /v1/embeddings) ─► vectordb (OpenSearch)
 ```
 
 | Service | What it is |
 |---|---|
-| `pg-init` | One-shot. Creates the `prefect` and `docpipe` roles and databases in the Temporal stack's `temporal-postgres` (on the shared `docling` network). Idempotent. |
+| `postgres` | This project's own Postgres, private to it (default network only). |
+| `pg-init` | One-shot. Creates the `prefect` and `docpipe` roles (no superuser, createdb or createrole) and their databases, each owned by its role, with CONNECT revoked from PUBLIC. Idempotent. |
 | `prefect-server` | `prefecthq/prefect:3.8.4-python3.12`, the version docling-pipelines pins. Its database is `prefect`. |
 | `docpipe-api` | This image. REST API on host port 8090 (8080 is the Temporal UI's). Runs flows in-process by default. |
 | `docpipe-worker` | This image, running a Prefect **process** work pool, `docpipe-pool`: no `docker.sock`, no root. Shares `/data` with the API. |
@@ -303,7 +304,7 @@ without it.
   see the same runs. The connection comes from `DOCPIPE_POSTGRES_*`.
 - Run reports and flow snapshots have no Postgres backend in v2.1.0, so they
   stay on `/data`.
-- MinIO credentials reach the operator through boto3's environment chain, so
+- S3 credentials reach the operator through boto3's environment chain, so
   flows carry none.
 
 **The flow.** [flows/index_docling_chunks.json](../../ingestion/docpipe/flows/index_docling_chunks.json)

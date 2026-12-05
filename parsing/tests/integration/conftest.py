@@ -8,50 +8,30 @@ against a fixture backend. nginx is deliberately excluded here (that's the
 e2e layer, see parsing/tests/e2e/); this layer exists to prove the facade's own
 claim-check logic against a genuinely running docling-serve, without the
 routing question e2e also covers.
+
+Two Compose projects, as deployed: infra/ (S3) and parsing/, brought up
+by tools/testing/compose_stack.py under this suite's own project and network
+names. parsing/tests/integration/docker-compose.override.yml publishes the
+facade, docling-serve and Redis on free host ports.
 """
 
-import os
 import time
-from pathlib import Path
 
 import boto3
 import httpx
 import pytest
 import redis as redis_sync
-from testcontainers.compose import DockerCompose
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+from tools.testing.compose_stack import Stack, host_port, parsing_files
+
 _SERVICES = [
-    "minio",
-    "minio-init",
+    "s3-init",
     "redis",
     "ray-head",
     "ray-worker",
     "docling-serve",
     "facade",
 ]
-_CPU_OVERLAY = "parsing/docker-compose.cpu.yml"
-
-# testcontainers' DockerCompose never sets a Compose project name itself, so
-# plain `docker compose` falls back to its own default: the basename of the
-# `context` directory. Both this layer and parsing/tests/e2e point `context` at the
-# same repo root, so without an override they'd collide on the same project
-# name/network/container names -- confirmed empirically (a stale integration
-# run's containers got half-Recreated mid-way through an e2e run, breaking a
-# dependency chain with a "No such container" error). Isolate explicitly.
-os.environ["COMPOSE_PROJECT_NAME"] = "docling-serve-ray-integration"
-
-
-def _compose_files(*base_files: str) -> list[str]:
-    # GitHub-hosted CI runners have no GPU, and ray-head/ray-worker/
-    # docling-serve all hard-require one in the base compose file -- see
-    # parsing/docker-compose.cpu.yml's own header for the full reasoning.
-    # Opt-in via env var so local/production runs stay on the real,
-    # GPU-backed image by default.
-    files = list(base_files)
-    if os.environ.get("DOCLING_COMPOSE_CPU_OVERLAY"):
-        files.append(_CPU_OVERLAY)
-    return files
 
 
 def _wait_for_http(url: str, *, timeout: float) -> None:
@@ -70,44 +50,28 @@ def _wait_for_http(url: str, *, timeout: float) -> None:
 
 @pytest.fixture(scope="session")
 def facade_stack():
-    compose = DockerCompose(
-        context=str(_REPO_ROOT),
-        compose_file_name=_compose_files(
-            "parsing/docker-compose.yml",
-            "parsing/tests/integration/docker-compose.override.yml",
-        ),
-        services=_SERVICES,
-        pull=False,
-        build=False,
-    )
-    try:
-        compose.start()
-    except Exception:
-        # `docker compose up --wait` treats a normally-exited one-shot init
-        # container (minio-init, exit 0) as a wait failure regardless of its
-        # exit code -- ignore and rely on the explicit HTTP polling below for
-        # actual readiness instead of trusting compose's own wait exit code
-        # (same workaround Artemis's own e2e suite uses for the same reason).
-        pass
-    try:
-        facade_host, facade_port = compose.get_service_host_and_port("facade", 8000)
-        docling_host, docling_port = compose.get_service_host_and_port(
-            "docling-serve", 5001
+    with Stack("parsing-it") as stack:
+        stack.up_infra()
+        stack.up(
+            "parsing",
+            parsing_files("parsing/tests/integration/docker-compose.override.yml"),
+            _SERVICES,
+            healthy=["docling-serve", "facade"],
         )
-        minio_host, minio_port = compose.get_service_host_and_port("minio", 9000)
-        redis_host, redis_port = compose.get_service_host_and_port("redis", 6379)
-        facade_url = f"http://{facade_host}:{facade_port}"
-        docling_url = f"http://{docling_host}:{docling_port}"
+
+        def url(service: str, port: int) -> str:
+            return f"localhost:{host_port(stack.container('parsing', service), port)}"
+
+        facade_url = f"http://{url('facade', 8000)}"
+        docling_url = f"http://{url('docling-serve', 5001)}"
         _wait_for_http(f"{facade_url}/healthz", timeout=120)
         _wait_for_http(f"{docling_url}/health", timeout=120)
         yield {
             "facade_url": facade_url,
             "docling_url": docling_url,
-            "minio_endpoint": f"{minio_host}:{minio_port}",
-            "redis_url": f"redis://{redis_host}:{redis_port}/1",
+            "s3_url": stack.s3_url,
+            "redis_url": f"redis://{url('redis', 6379)}/1",
         }
-    finally:
-        compose.stop()
 
 
 @pytest.fixture(scope="session")
@@ -124,14 +88,15 @@ def docling_client(facade_stack):
 
 @pytest.fixture(scope="session")
 def s3_client(facade_stack):
-    # Same credentials as the facade container's own FACADE_S3_* env vars in
-    # docker-compose.yml -- this connects as an independent client, not
-    # through the facade, so it can observe cleanup from the outside.
+    # The parsing project's S3 user -- the same key as the facade
+    # container's FACADE_S3_* env in docker-compose.yml. This connects as an
+    # independent client, not through the facade, so it can observe cleanup
+    # from the outside.
     return boto3.client(
         "s3",
-        endpoint_url=f"http://{facade_stack['minio_endpoint']}",
-        aws_access_key_id="minioadmin",
-        aws_secret_access_key="minioadmin123",
+        endpoint_url=facade_stack["s3_url"],
+        aws_access_key_id="parsing",
+        aws_secret_access_key="parsing-dev-secret",
     )
 
 

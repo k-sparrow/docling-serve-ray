@@ -28,6 +28,7 @@ ROOT = _root()
 PARSING = ROOT / "parsing" / "docker-compose.yml"
 CPU_OVERLAY = ROOT / "parsing" / "docker-compose.cpu.yml"
 ALL_COMPOSE = [
+    ROOT / "infra" / "docker-compose.yml",
     PARSING,
     CPU_OVERLAY,
     ROOT / "orchestration" / "docker-compose.yml",

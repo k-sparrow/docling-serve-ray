@@ -17,7 +17,7 @@ from docpipe.core.operators.functional.embeddings.embeddings_operator import (
 
 from s3_chunks_reader import S3ChunksReaderOperator, parse_chunks_lines, ChunksFileError
 
-BUCKET = "docling-output"
+BUCKET = "orchestration-output"
 
 
 def record(i: int, **overrides) -> dict:

@@ -15,7 +15,7 @@ py_library(
     deps = [
         requirement("httpx"),
         requirement("pytest"),
-        requirement("testcontainers"),
+        "//tools/testing:compose_stack",
     ],
 )
 
@@ -23,6 +23,7 @@ py_test(
     name = "test_stack",
     srcs = ["test_stack.py"],
     data = [
+        "//infra:docker-compose.yml",
         "//parsing:docker-compose.cpu.yml",
         "//parsing:docker-compose.yml",
         "//tools/testing/fixtures:sample.pdf",
@@ -32,10 +33,8 @@ py_test(
     # up the whole stack, and per Artemis's own documented e2e principle
     # ("never run per-PR, nightly or pre-deploy cadence") shouldn't be part
     # of a plain `bazel test //...` sweep.
-    # `exclusive`: see the matching note on //parsing/tests/integration:test_facade_docling_serve
-    # -- this and that target both publish MinIO on a fixed host port from
-    # the same base docker-compose.yml, so they can't run concurrently even
-    # with isolated Compose project names.
+    # `exclusive`: see the matching note on
+    # //parsing/tests/integration:test_facade_docling_serve -- one GPU.
     tags = [
         "e2e",
         "exclusive",

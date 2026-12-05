@@ -415,7 +415,7 @@ class S3ChunksReaderOperator(AbstractOperator):
                 ),
                 "endpoint_url": attr(
                     "Endpoint URL",
-                    "S3-compatible endpoint (MinIO)",
+                    "S3-compatible endpoint (e.g. RustFS, MinIO)",
                     AttributeDataTypes.STRING,
                 ),
                 "region": attr("Region", "S3 region", AttributeDataTypes.STRING),
@@ -455,7 +455,7 @@ class S3ChunksReaderOperator(AbstractOperator):
     def _s3(self) -> Any:
         if self._client is None:
             kwargs: dict[str, Any] = {
-                # MinIO needs path-style; AWS accepts it.
+                # Self-hosted S3 stores need path-style; AWS accepts it.
                 "config": BotoConfig(
                     s3={"addressing_style": "path"}, retries={"mode": "standard"}
                 ),

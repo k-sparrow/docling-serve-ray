@@ -17,9 +17,10 @@ name: CI
 # //tools/format:format_test (ruff/buildifier/yamlfmt/gofumpt) and
 # //:gazelle_test (Go BUILD files up to date) -- no separate steps needed.
 #
-# test-docker -- the patch-import check plus the testcontainers-driven
-# integration/e2e layers (real docker compose stacks, a real Docker
-# socket). These are tagged `manual` in Bazel so they stay off `bazel test
+# test-docker -- the patch-import check, the S3 permission matrix and the
+# integration/e2e/Temporal system layers (real docker compose projects
+# brought up by tools/testing/compose_stack.py, a real Docker socket).
+# These are tagged `manual` in Bazel so they stay off `bazel test
 # //...` (that tag's purpose is keeping local `//...` sweeps fast and
 # GPU-independent, not keeping them off CI) -- named explicitly here via
 # `bazel test //:test.docker` instead. GitHub-hosted runners have no GPU,

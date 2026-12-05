@@ -1,0 +1,143 @@
+# Shared infrastructure: only what the projects genuinely share, the S3 store.
+# parsing and orchestration write documents and results to it, and ingestion
+# reads orchestration's chunks from it. Every other stateful service (Redis,
+# each Postgres) is private to the project that uses it.
+#
+# Bring this up first. Each project joins one of the networks below as
+# external, and `docker compose up` fails with "network ... not found" until
+# it exists:
+#
+#   docker compose -f infra/docker-compose.yml up -d
+#   docker compose -f parsing/docker-compose.yml up -d
+#   docker compose -f orchestration/docker-compose.yml up -d
+#   docker compose -f ingestion/docpipe/docker-compose.yml up -d
+#
+# The connection contract (endpoints, users, buckets, networks) is in
+# infra/README.md.
+name: infra
+
+# RustFS (Apache-2.0). The same image carries `rc`, RustFS's CLI, which the
+# one-shots below and each project's s3-init use.
+x-s3-image: &s3-image rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+
+# Development defaults; override outside local development. Each project's
+# secret must match what that project's compose file gives its services.
+x-root-user: &root-user ${S3_ROOT_USER:-s3admin}
+x-root-password: &root-password ${S3_ROOT_PASSWORD:-s3admin-dev-secret}
+
+services:
+  s3:
+    image: *s3-image
+    command: ["server", "--address", ":9000", "--console-enable", "--console-address", ":9001", "/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: *root-user
+      RUSTFS_SECRET_KEY: *root-password
+    ports:
+      # For host-side tools only (tests, the orchestration starter, the
+      # console). Containers reach s3:9000 over their project's network
+      # below, never through these. Override the host ports when taken; the
+      # test suites pick free ones.
+      - "127.0.0.1:${S3_HOST_PORT:-9000}:9000"
+      - "127.0.0.1:${S3_CONSOLE_HOST_PORT:-9001}:9001"
+    volumes:
+      - s3-data:/data
+    networks:
+      - default
+      - parsing
+      - orchestration
+      - ingestion
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  s3-iam:
+    # One-shot: one S3 user per project, with the policy below. Infra creates
+    # no buckets -- each project creates its own `<project>-*` ones with its
+    # own key. Safe to re-run on every `up`: adding an existing user updates
+    # its secret, and creating or attaching an existing policy replaces it.
+    image: *s3-image
+    depends_on:
+      s3:
+        condition: service_healthy
+    environment:
+      S3_ROOT_USER: *root-user
+      S3_ROOT_PASSWORD: *root-password
+      PARSING_S3_SECRET_KEY: ${PARSING_S3_SECRET_KEY:-parsing-dev-secret}
+      ORCHESTRATION_S3_SECRET_KEY: ${ORCHESTRATION_S3_SECRET_KEY:-orchestration-dev-secret}
+      INGESTION_S3_SECRET_KEY: ${INGESTION_S3_SECRET_KEY:-ingestion-dev-secret}
+    configs:
+      - source: policy-parsing
+        target: /policies/parsing.json
+      - source: policy-orchestration
+        target: /policies/orchestration.json
+      - source: policy-ingestion
+        target: /policies/ingestion.json
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        rc alias set root http://s3:9000 "$$S3_ROOT_USER" "$$S3_ROOT_PASSWORD" --bucket-lookup path -q
+        for spec in "parsing:$$PARSING_S3_SECRET_KEY" \
+                    "orchestration:$$ORCHESTRATION_S3_SECRET_KEY" \
+                    "ingestion:$$INGESTION_S3_SECRET_KEY"; do
+          user=$${spec%%:*}
+          rc admin user add root "$$user" "$${spec#*:}" -q
+          rc admin policy create root "$$user" "/policies/$$user.json" -q
+          rc admin policy attach root "$$user" --user "$$user" -q
+          echo "user $$user: policy attached"
+        done
+        echo "s3-iam complete"
+
+networks:
+  # One network per consumer project, each `internal` (no route out): a
+  # project reaches the S3 store and nothing of the other projects, and its
+  # own default network carries its internet traffic and published ports.
+  parsing:
+    name: ${INFRA_NETWORK_PREFIX:-infra}-parsing
+    internal: true
+  orchestration:
+    name: ${INFRA_NETWORK_PREFIX:-infra}-orchestration
+    internal: true
+  ingestion:
+    name: ${INFRA_NETWORK_PREFIX:-infra}-ingestion
+    internal: true
+
+volumes:
+  s3-data:
+
+configs:
+  # Each project owns the buckets named `<project>-*`: everything on them,
+  # creating them included, and nothing else. Grants across projects are
+  # listed explicitly. Plain AWS IAM policy JSON, so they carry over to any
+  # S3 store that takes IAM policies.
+  policy-parsing:
+    content: |
+      {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": ["s3:*"],
+         "Resource": ["arn:aws:s3:::parsing-*", "arn:aws:s3:::parsing-*/*"]}
+      ]}
+  policy-orchestration:
+    content: |
+      {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": ["s3:*"],
+         "Resource": ["arn:aws:s3:::orchestration-*", "arn:aws:s3:::orchestration-*/*"]}
+      ]}
+  policy-ingestion:
+    # Plus read-only access to the chunks orchestration writes under
+    # orchestration-output/temporal/. s3:prefix is not a condition key of
+    # GetBucketLocation (MinIO rejected the combination), hence its own
+    # statement.
+    content: |
+      {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": ["s3:*"],
+         "Resource": ["arn:aws:s3:::ingestion-*", "arn:aws:s3:::ingestion-*/*"]},
+        {"Effect": "Allow", "Action": ["s3:GetBucketLocation"],
+         "Resource": ["arn:aws:s3:::orchestration-output"]},
+        {"Effect": "Allow", "Action": ["s3:ListBucket"],
+         "Resource": ["arn:aws:s3:::orchestration-output"],
+         "Condition": {"StringLike": {"s3:prefix": ["temporal/*"]}}},
+        {"Effect": "Allow", "Action": ["s3:GetObject"],
+         "Resource": ["arn:aws:s3:::orchestration-output/temporal/*"]}
+      ]}

@@ -1,8 +1,9 @@
 name: Nightly Docker tests
 
-# The Docker-dependent suite: the patch-import check, and the
-# testcontainers-driven integration/e2e layers (real docker compose stacks,
-# a real Docker socket, ~2 minutes). All three are tagged `manual` in Bazel
+# The Docker-dependent suite: the patch-import check, the S3 permission
+# matrix, and the integration/e2e/Temporal system layers (real docker compose
+# projects brought up by tools/testing/compose_stack.py, a real Docker
+# socket). All of them are tagged `manual` in Bazel
 # (that tag keeps them off `bazel test //...`, not off CI -- see ci.yml,
 # which now also runs this same suite on every PR/push via its own
 # test-docker job). This nightly schedule is intentionally redundant with

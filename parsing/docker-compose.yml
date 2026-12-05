@@ -1,51 +1,44 @@
-# Pinned to the project name this file had at the repo root (Compose
-# defaults it to the directory name), so its default network keeps the
-# name docling-serve-ray_default that orchestration/ and
-# ingestion/docpipe/ join as external.
-name: docling-serve-ray
+# The parsing stack: the patched docling-serve on a Ray cluster, the facade and
+# nginx, plus Redis, which only this project uses. The S3 store comes from
+# infra/.
+#
+# Bring-up order: infra first (this stack joins its network as external),
+# then this one, then orchestration (it joins this stack's `parsing-api`):
+#
+#   docker compose -f infra/docker-compose.yml up -d
+#   docker compose -f parsing/docker-compose.yml up -d
+name: parsing
+
+# Infra's S3 image, for its bundled `rc` CLI.
+x-s3-image: &s3-image rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+
+# This project's S3 user (see infra/README.md). Development default;
+# override outside local development, together with infra's.
+x-s3-secret: &s3-secret ${PARSING_S3_SECRET_KEY:-parsing-dev-secret}
 
 services:
-  minio:
-    # Chainguard's from-source MinIO build, pinned by digest. MinIO's own
-    # images stopped being publicly pullable around 2026-09-25 (quay.io/minio/*
-    # now 401s anonymous pulls, Docker Hub's minio/* repos no longer exist),
-    # which broke every Docker-dependent CI run. Chainguard's free tier only
-    # publishes :latest, so this digest may eventually stop resolving and need
-    # a bump. Runs as uid 65532, not root -- see README for the one-time
-    # chown an existing root-owned minio-data volume needs.
-    image: cgr.dev/chainguard/minio@sha256:73297936408b731668ca0e835ac9add1a35cb6026a125c2f0cd476d9ef48222c
-    command: server /data --console-address ":9001"
+  s3-init:
+    # One-shot: creates this project's buckets with its own S3 key. Retries
+    # while s3 isn't reachable yet: it lives in another Compose project, so
+    # no depends_on.
+    image: *s3-image
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin123
-      # For the healthcheck below -- mc reads alias credentials from env.
-      MC_HOST_local: http://minioadmin:minioadmin123@localhost:9000
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    volumes:
-      - minio-data:/data
-    healthcheck:
-      # No curl in the Chainguard image; its bundled mc does the readiness
-      # probe instead.
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  minio-init:
-    # Same image as `minio` -- it bundles mc, so no separate client image (and
-    # no second registry dependency) is needed just to create two buckets.
-    image: cgr.dev/chainguard/minio@sha256:73297936408b731668ca0e835ac9add1a35cb6026a125c2f0cd476d9ef48222c
-    depends_on:
-      minio:
-        condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 minioadmin minioadmin123 &&
-      mc mb -p local/docling-input local/docling-output &&
-      exit 0
-      "
+      S3_SECRET_KEY: *s3-secret
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        # `rc alias set` checks the server is reachable and saves nothing
+        # otherwise, so it retries with the rest.
+        n=0
+        until rc alias set s3 http://s3:9000 parsing "$$S3_SECRET_KEY" --bucket-lookup path -q &&
+              rc bucket create s3/parsing-input --ignore-existing -q &&
+              rc bucket create s3/parsing-output --ignore-existing -q; do
+          n=$$((n + 1))
+          [ "$$n" -lt 30 ] || { echo "s3 unreachable; is infra up?"; exit 1; }
+          sleep 2
+        done
+    networks:
+      - infra
 
   redis:
     image: redis:7-alpine
@@ -82,9 +75,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
-    depends_on:
-      redis:
-        condition: service_healthy
+    # No Redis dependency: --port=6379 above is Ray's own GCS port, and
+    # ray-head never connects to Redis (measured: its only clients are
+    # docling-serve and ray-worker).
 
   ray-worker:
     image: docling-serve-ray-patched:v1.36.0-bazel
@@ -95,10 +88,10 @@ services:
       NVIDIA_VISIBLE_DEVICES: "all"
       RAY_LOG_TO_STDERR: "1"
       RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES: "1"
-      AWS_CONFIG_FILE: /opt/app-root/src/.aws-minio-config
+      AWS_CONFIG_FILE: /opt/app-root/src/.aws-s3-config
       AWS_SDK_LOAD_CONFIG: "1"
     volumes:
-      - ./aws-minio-config:/opt/app-root/src/.aws-minio-config:ro
+      - ./aws-s3-config:/opt/app-root/src/.aws-s3-config:ro
     deploy:
       resources:
         reservations:
@@ -109,11 +102,20 @@ services:
     depends_on:
       ray-head:
         condition: service_healthy
+    # Measured: every S3 request of a conversion, and every callback to
+    # orchestration's callback-relay, comes from this container. The Ray
+    # actors here do the work, with the S3 keys each request carries.
+    networks:
+      - default
+      - infra
+      - api
 
   docling-serve:
     image: docling-serve-ray-patched:v1.36.0-bazel
-    # No published host port -- nginx is the public entrypoint now (see the
-    # `nginx` service below). Reach this directly only via the docker network.
+    # No published host port: nginx is the public entrypoint (see the `nginx`
+    # service below), and orchestration's worker calls it over `parsing-api`.
+    # Not on infra's network: it never talks to s3 itself (measured); the
+    # Ray actors on ray-worker do.
     environment:
       NVIDIA_VISIBLE_DEVICES: "all"
       DOCLING_SERVE_ENABLE_UI: "true"
@@ -125,6 +127,14 @@ services:
       DOCLING_SERVE_ENG_RAY_ADDRESS: "ray://ray-head:10001"
       DOCLING_SERVE_ENG_RAY_NAMESPACE: "docling"
       DOCLING_SERVE_ENG_RAY_REDIS_URL: "redis://redis:6379/"
+      # Never start a Ray of its own. When the first ray:// connection fails
+      # (the head is slow to start the client's session), jobkit's supervisor
+      # calls serve.status(), and Ray Serve runs a bare ray.init(), which
+      # without RAY_ADDRESS starts a local Ray in this container and deploys
+      # the converter there: no GPU, and no route to s3. "auto" makes that
+      # call fail instead, so jobkit reconnects to ray-head. jobkit's own
+      # ray.init passes the address above, which takes precedence.
+      RAY_ADDRESS: "auto"
 
       # Autoscaling: pinned to exactly 1 warm converter replica (10GB VRAM budget)
       DOCLING_SERVE_ENG_RAY_MIN_ACTORS: "1"
@@ -184,6 +194,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - default
+      - api
 
   facade:
     # Built via `bazel run //parsing/facade:tarball` (Bazel only).
@@ -191,12 +204,12 @@ services:
     environment:
       FACADE_DOCLING_SERVE_URL: "http://docling-serve:5001"
       FACADE_REDIS_URL: "redis://redis:6379/1"
-      FACADE_S3_ENDPOINT: "minio:9000"
+      FACADE_S3_ENDPOINT: "s3:9000"
       FACADE_S3_VERIFY_SSL: "false"
-      FACADE_S3_ACCESS_KEY: "minioadmin"
-      FACADE_S3_SECRET_KEY: "minioadmin123"
-      FACADE_S3_INPUT_BUCKET: "docling-input"
-      FACADE_S3_OUTPUT_BUCKET: "docling-output"
+      FACADE_S3_ACCESS_KEY: "parsing"
+      FACADE_S3_SECRET_KEY: *s3-secret
+      FACADE_S3_INPUT_BUCKET: "parsing-input"
+      FACADE_S3_OUTPUT_BUCKET: "parsing-output"
     healthcheck:
       # Ubuntu base: no curl, and no Python outside the runfiles, so bash's
       # /dev/tcp makes the request.
@@ -209,21 +222,36 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
-        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+    networks:
+      - default
+      - infra
 
   nginx:
     # Built via `bazel run //parsing/nginx:tarball` (rules_oci, nginx.conf baked into
     # the image -- same pattern as ray-head/ray-worker/docling-serve/facade).
     image: docling-serve-ray-nginx:latest
     ports:
-      - "5001:5001"
+      - "${NGINX_HOST_PORT:-5001}:5001"
     depends_on:
       docling-serve:
         condition: service_healthy
       facade:
         condition: service_healthy
 
+networks:
+  infra:
+    # infra/'s network for this project: the S3 store, and nothing of the other
+    # projects.
+    external: true
+    name: ${INFRA_NETWORK_PREFIX:-infra}-parsing
+  api:
+    # Owned here, joined by orchestration: its worker calls docling-serve on
+    # it, and ray-worker sends task callbacks to its callback-relay on it.
+    # Internal: no route out.
+    name: ${PARSING_API_NETWORK:-parsing-api}
+    internal: true
+
 volumes:
   redis-data:
-  minio-data:

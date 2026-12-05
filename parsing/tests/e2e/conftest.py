@@ -1,38 +1,23 @@
 """Full-stack e2e layer: the real docker-compose.yml, hit through nginx --
 the only entrypoint a real client would ever use. Mirrors Artemis's
-DockerCompose-driven e2e pattern (see docling-serve-ray-facade-design in
-project memory for the research this follows).
+compose-driven e2e pattern (see docling-serve-ray-facade-design in project
+memory for the research this follows).
 
-Locally/in production this runs docker-compose.yml genuinely unmodified. The
-one exception is CI: GitHub-hosted runners have no GPU, and ray-head/
-ray-worker/docling-serve all hard-require one in the base compose file, so
+infra/ and parsing/ come up as deployed, as two Compose projects, through
+tools/testing/compose_stack.py: this suite's own project and network names,
+and free host ports for nginx and S3. Otherwise parsing/docker-compose.yml
+runs unmodified, except in CI: GitHub-hosted runners have no GPU, so
 DOCLING_COMPOSE_CPU_OVERLAY layers parsing/docker-compose.cpu.yml on top --
 same patch, same version, CPU-only image and no GPU device reservation. See
 that file's own header comment for the full reasoning.
 """
 
-import os
 import time
-from pathlib import Path
 
 import httpx
 import pytest
-from testcontainers.compose import DockerCompose
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_CPU_OVERLAY = "parsing/docker-compose.cpu.yml"
-
-# See the identical note in parsing/tests/integration/conftest.py: testcontainers'
-# DockerCompose never sets a project name itself, so it'd otherwise collide
-# with the integration layer (both point `context` at this same repo root).
-os.environ["COMPOSE_PROJECT_NAME"] = "docling-serve-ray-e2e"
-
-
-def _compose_files(*base_files: str) -> list[str]:
-    files = list(base_files)
-    if os.environ.get("DOCLING_COMPOSE_CPU_OVERLAY"):
-        files.append(_CPU_OVERLAY)
-    return files
+from tools.testing.compose_stack import Stack, free_port, parsing_files
 
 
 def _wait_for_http(url: str, *, timeout: float) -> None:
@@ -50,27 +35,24 @@ def _wait_for_http(url: str, *, timeout: float) -> None:
 
 
 @pytest.fixture(scope="session")
-def stack_url():
-    compose = DockerCompose(
-        context=str(_REPO_ROOT),
-        compose_file_name=_compose_files("parsing/docker-compose.yml"),
-        pull=False,
-        build=False,
-    )
-    try:
-        compose.start()
-    except Exception:
-        # docker compose up --wait treats a normally-exited one-shot init
-        # container (minio-init, exit 0) as a wait failure regardless of its
-        # exit code -- ignore and rely on explicit HTTP polling below.
-        pass
-    try:
-        host, port = compose.get_service_host_and_port("nginx", 5001)
-        base_url = f"http://{host}:{port}"
-        _wait_for_http(f"{base_url}/health", timeout=180)
-        yield base_url
-    finally:
-        compose.stop()
+def stack():
+    with Stack("parsing-e2e") as stack:
+        stack.env["NGINX_HOST_PORT"] = str(free_port())
+        stack.up_infra()
+        stack.up("parsing", parsing_files(), healthy=["docling-serve", "facade"])
+        yield stack
+
+
+@pytest.fixture(scope="session")
+def stack_url(stack):
+    base_url = f"http://localhost:{stack.env['NGINX_HOST_PORT']}"
+    _wait_for_http(f"{base_url}/health", timeout=180)
+    return base_url
+
+
+@pytest.fixture(scope="session")
+def s3_url(stack):
+    return stack.s3_url
 
 
 @pytest.fixture(scope="session")
