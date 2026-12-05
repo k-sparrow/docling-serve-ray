@@ -3,13 +3,12 @@ name: Nightly Docker tests
 # The Docker-dependent suite: the patch-import check, the S3 permission
 # matrix, and the integration/e2e/Temporal system layers (real docker compose
 # projects brought up by tools/testing/compose_stack.py, a real Docker
-# socket). All of them are tagged `manual` in Bazel
-# (that tag keeps them off `bazel test //...`, not off CI -- see ci.yml,
-# which now also runs this same suite on every PR/push via its own
-# test-docker job). This nightly schedule is intentionally redundant with
-# that: it catches environmental drift (a base image or upstream dependency
+# socket), plus the docling-pipelines image's structure test. All of them
+# are tagged `manual` in Bazel (that tag keeps them off `bazel test //...`,
+# not off CI -- see ci.yml, which runs each project's share on the PRs that
+# touch it). This nightly run takes all of them regardless of what changed: it catches environmental drift (a base image or upstream dependency
 # breaking something) independent of any code change in this repo, which a
-# PR-triggered run by definition can't. Runs on a schedule, plus
+# path-gated PR run by definition can't. Runs on a schedule, plus
 # workflow_dispatch for an on-demand run.
 #
 # GPU note: docker-compose.yml's ray-head/ray-worker/docling-serve all hard-
@@ -65,3 +64,6 @@ jobs:
         env:
           DOCLING_COMPOSE_CPU_OVERLAY: "1"
         run: bazel test //:test.docker --test_output=errors --cache_test_results=no --test_env=DOCLING_COMPOSE_CPU_OVERLAY
+
+      - name: docling-pipelines image structure test
+        run: bazel test //ingestion/docpipe/tests/image/structural:structure_test --test_output=errors --cache_test_results=no
