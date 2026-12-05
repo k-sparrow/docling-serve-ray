@@ -1,0 +1,14 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+load("@container_structure_test//:defs.bzl", "container_structure_test")
+
+# The patched docling-serve image: app.py at the editable-install src path,
+# and the upstream jobkit fix still present in the base.
+container_structure_test(
+    name = "structure_test",
+    configs = ["structure_test.yaml"],
+    image = "//parsing/src/patches/docling_serve:image",
+)

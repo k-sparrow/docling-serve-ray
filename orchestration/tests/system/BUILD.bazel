@@ -7,7 +7,7 @@ load("@pip//:requirements.bzl", "requirement")
 load("@rules_python//python:defs.bzl", "py_library")
 load("//tools/testing:pytest.bzl", py_test = "pytest_test")
 
-# Also read by //parsing:patched_image_test.
+# Also read by //parsing/tests/compose:patched_image_test.
 exports_files(["docker-compose.override.yml"])
 
 py_library(
@@ -59,7 +59,7 @@ py_test(
     visibility = ["//:__pkg__"],
     deps = [
         ":conftest",
-        "//orchestration:orchestration_lib",
+        "//orchestration/src/orchestration:orchestration_lib",
         requirement("httpx"),
         requirement("pillow"),
     ],

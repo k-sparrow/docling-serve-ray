@@ -1,0 +1,12 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+load("@container_structure_test//:defs.bzl", "container_structure_test")
+
+container_structure_test(
+    name = "structure_test",
+    configs = ["structure_test.yaml"],
+    image = "//parsing/src/facade:transitioned_image",
+)

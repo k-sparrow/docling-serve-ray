@@ -3,3 +3,11 @@ common --enable_bzlmod
 # aspect_rules_py brings in aspect_tools_telemetry, which otherwise POSTs
 # ruleset-usage reports to telemetry.aspect.build from every machine and CI job.
 common --repo_env=DO_NOT_TRACK=1
+
+# Bazel's Python rules otherwise add an empty __init__.py to every directory
+# of a py_test's runfiles. A project directory like orchestration/ then
+# becomes a package of its own, and `import orchestration` stops at the empty
+# orchestration/__init__.py instead of reaching orchestration/src/orchestration.
+# Every real package here ships its own __init__.py, so nothing else depends
+# on the generated ones. Same flag as Artemis's .bazelrc.
+build --incompatible_default_to_explicit_init_py

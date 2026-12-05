@@ -1,6 +1,6 @@
 # Building the docling-pipelines image
 
-`//ingestion/docpipe:image` is [docling-pipelines](https://github.com/docling-project/docling-pipelines)
+`//ingestion/docpipe/src/image:image` is [docling-pipelines](https://github.com/docling-project/docling-pipelines)
 v2.1.0 with our custom operators baked in. Right now that means one operator,
 `s3_chunks_reader`, which reads docling-serve's `.chunks.jsonl` output from S3
 into docling-pipelines' `chunked_content` rows.
@@ -21,13 +21,14 @@ Status: a proof of concept. The image isn't part of `//:load.all`,
 ## Commands
 
 ```sh
-bazel build //ingestion/docpipe:image                    # OCI layout (cold: ~2.5 min, Docker + network)
-bazel run   //ingestion/docpipe:tarball                  # docker load as docling-serve-ray-docpipe:{bazel,latest}
-bazel test  //ingestion/docpipe/tests/structural:structure_test
-bazel build //ingestion/docpipe/docpipe_operators:operators.pkg   # just the operators layer: no Docker
+bazel build //ingestion/docpipe/src/image:image                        # OCI layout (cold: ~2.5 min, Docker + network)
+bazel run   //ingestion/docpipe/src/image:tarball                      # docker load as docling-serve-ray-docpipe:{bazel,latest}
+bazel test  //ingestion/docpipe/tests/image/structural:structure_test
+bazel test  //ingestion/docpipe:test.docker                            # structure test + operator tests inside the image (after :tarball)
+bazel build //ingestion/docpipe/src/docpipe_operators:operators.pkg    # just the operators layer: no Docker
 ```
 
-Every target in `//ingestion/docpipe` and the structure test are `manual`. They need
+Every target in `//ingestion/docpipe/src/image` and the structure test are `manual`. They need
 the host's Docker daemon and the network, and a cold build takes minutes. A plain
 `bazel build //...` or `bazel test //...` skips them. The operators layer needs
 neither, so it isn't `manual`.
@@ -35,16 +36,16 @@ neither, so it isn't `manual`.
 ## The build tree
 
 ```
-//ingestion/docpipe/tests/structural:structure_test        container_structure_test   (manual; docker driver: runs the image)
+//ingestion/docpipe/tests/image/structural:structure_test        container_structure_test   (manual; docker driver: runs the image)
 │   └── structure_test.yaml                           files · metadata · "factory loads s3_chunks_reader" command
 │
-//ingestion/docpipe:tarball                            oci_load        → bazel run: docker load as docling-serve-ray-docpipe:{bazel,latest}
+//ingestion/docpipe/src/image:tarball                            oci_load        → bazel run: docker load as docling-serve-ray-docpipe:{bazel,latest}
 ├── tarball_write_tags                            _write_file     (repo_tags)
-└── //ingestion/docpipe:image  ◄── also the structure test's image
+└── //ingestion/docpipe/src/image:image  ◄── also the structure test's image
     │                                             oci_image       → OCI layout = base + operators layer + env
     ├── image_write_env                           _write_file     DOCPIPE_CUSTOM_OPERATORS=OPERATORS_DIR, DOCPIPE_ENABLE_CUSTOM_OPERATORS=true
     │
-    ├── base: //ingestion/docpipe:docling_pipelines_base
+    ├── base: //ingestion/docpipe/src/image:docling_pipelines_base
     │         buildx_build  (rules_buildx 0.4.0)    → OCI layout dir
     │         │   one sandboxed action (requires-docker, requires-network):
     │         │   create temp builder in its own BUILDX_CONFIG → buildx build → remove builder
@@ -55,7 +56,7 @@ neither, so it isn't `manual`.
     │         ├── dockerfile: @docling_pipelines//:docker/Dockerfile           exports_files
     │         ├── buildx_flags: --build-arg COMPUTE_BACKEND=cpu
     │         ├── srcs (main context):
-    │         │   └── //ingestion/docpipe:docling_pipelines_context    buildx_context_local → dir, repo-relative paths
+    │         │   └── //ingestion/docpipe/src/image:docling_pipelines_context    buildx_context_local → dir, repo-relative paths
     │         │       └── @docling_pipelines//:docker_context    filegroup (frontend/*, pyproject.toml, uv.lock, src/docpipe/**)
     │         │           └── @docling_pipelines                 http_archive  v2.1.0 tarball, sha256-pinned
     │         └── build_context (FROM_IMAGES: FROM ref → layout)
@@ -69,7 +70,7 @@ neither, so it isn't `manual`.
     │                   └── :ubi9_python_312_minimal_context  buildx_context_oci_layout
     │                       └── @ubi9_python_312_minimal       oci.pull, digest-pinned
     │
-    └── tars: //ingestion/docpipe/docpipe_operators:operators.pkg   tar   (NOT manual; no Docker)
+    └── tars: //ingestion/docpipe/src/docpipe_operators:operators.pkg   tar   (NOT manual; no Docker)
               │                                    → /opt/docpipe-operators/s3_chunks_reader.py
               ├── :operators.mtree                  mtree_mutate (package_dir = OPERATORS_DIR, strip_prefix)
               │   └── :operators.spec               mtree_spec
@@ -84,10 +85,10 @@ is an ordinary Bazel action or a pinned download.
 
 ### What you build and run
 
-**`//ingestion/docpipe/tests/structural:structure_test`** (`container_structure_test`).
+**`//ingestion/docpipe/tests/image/structural:structure_test`** (`container_structure_test`).
 It starts the composed image with the Docker driver, which inspects the merged
 container filesystem rather than the raw layer tars. It runs six checks from
-[structure_test.yaml](../../ingestion/docpipe/tests/structural/structure_test.yaml):
+[structure_test.yaml](../../ingestion/docpipe/tests/image/structural/structure_test.yaml):
 - **Files:** the operator file exists with readable permissions, and so do the
   base image's docling-pipelines source and venv.
 - **Metadata:** both env vars are set, and our layer left the base's user,
@@ -102,12 +103,12 @@ The load check matters most. A broken operator import still passes every file
 check. That was confirmed by re-introducing a real bug: only the command test
 failed.
 
-**`//ingestion/docpipe:tarball`** (`oci_load`). `bazel run` streams the image into
+**`//ingestion/docpipe/src/image:tarball`** (`oci_load`). `bazel run` streams the image into
 `docker load` with the two `repo_tags`. To write the `.tar` without loading it,
-run `bazel build //ingestion/docpipe:tarball --output_groups=+tarball`.
+run `bazel build //ingestion/docpipe/src/image:tarball --output_groups=+tarball`.
 `tarball_write_tags` is the tag file it generates.
 
-**`//ingestion/docpipe:image`** (`oci_image`). It takes the BuildX output as its
+**`//ingestion/docpipe/src/image:image`** (`oci_image`). It takes the BuildX output as its
 `base` and adds one layer and two env vars. `image_write_env` is the env file it
 generates:
 - **`DOCPIPE_CUSTOM_OPERATORS=/opt/docpipe-operators`**: docling-pipelines
@@ -118,7 +119,7 @@ generates:
   every caller passes `True`, so `false` doesn't turn operators off either. It's
   set for newer releases, and the structure test pins its value.
 
-### The base: `//ingestion/docpipe:docling_pipelines_base`
+### The base: `//ingestion/docpipe/src/image:docling_pipelines_base`
 
 **`buildx_build`** runs `docker buildx build` on their Dockerfile, with
 `--output=type=oci`, and declares the resulting OCI layout directory as its
@@ -170,7 +171,7 @@ always adds `--build-arg SOURCE_DATE_EPOCH=0` too.
   `[context registry.access.redhat.com/…] OCI load from client`, at the pinned
   amd64 digest.
 
-### The operators layer: `//ingestion/docpipe/docpipe_operators:operators.pkg`
+### The operators layer: `//ingestion/docpipe/src/docpipe_operators:operators.pkg`
 
 **`tar`** (aspect_bazel_lib) produces an uncompressed layer tar containing
 `/opt/docpipe-operators/s3_chunks_reader.py`. It's visible only to
@@ -266,7 +267,7 @@ change to their Dockerfile.
 
 ## Caching
 
-- **No change:** `bazel build //ingestion/docpipe:image` is a cache hit, under 0.1 s.
+- **No change:** `bazel build //ingestion/docpipe/src/image:image` is a cache hit, under 0.1 s.
 - **Operator change:** only the `tar` and `oci_image` steps rerun, in a couple
   of seconds. The BuildX output is still cached.
 - **Change to the Dockerfile, their source, a `FROM` digest, `buildx_flags` or
@@ -307,7 +308,7 @@ without it.
 - S3 credentials reach the operator through boto3's environment chain, so
   flows carry none.
 
-**The flow.** [flows/index_docling_chunks.json](../../ingestion/docpipe/flows/index_docling_chunks.json)
+**The flow.** [flows/index_docling_chunks.json](../../ingestion/docpipe/src/flows/index_docling_chunks.json)
 holds no file list. `ingestion/docpipe/scripts/index_chunks.py` passes the files per job run as
 `configuration.read_chunks.keys` (or `.prefix`). With a stable `doc_id`, a
 re-run or re-chunk replaces that document's chunks instead of adding to them.
@@ -336,7 +337,7 @@ These are smoke numbers, not a benchmark.
   of strings or ints in an `object` field. The OpenSearch adapter maps every
   feature an upstream operator offers, mapped or not, so `s3_chunks_reader`'s
   `headings`, `captions` and `page_numbers` failed every chunk. The flow's
-  schema template ([flows/opensearch_docling_chunks.v1.json](../../ingestion/docpipe/flows/opensearch_docling_chunks.v1.json),
+  schema template ([flows/opensearch_docling_chunks.v1.json](../../ingestion/docpipe/src/flows/opensearch_docling_chunks.v1.json),
   mounted at `schema_template_path`) re-types them as `text`/`long`. The operator
   keeps declaring them json, which Milvus stores as JSON.
 - **The Postgres incremental store ignores its schema.** It creates its table in
@@ -365,12 +366,14 @@ These are smoke numbers, not a benchmark.
 3. **Re-pin the bases if wanted.** Get each image's index digest with
    `docker buildx imagetools inspect registry.access.redhat.com/<image>:latest`
    and update `oci.pull`.
-4. **Rebuild and test:** `bazel build //ingestion/docpipe:image`, then
-   `bazel test //ingestion/docpipe/tests/structural:structure_test`.
+4. **Rebuild and test:** `bazel build //ingestion/docpipe/src/image:image`, then
+   `bazel test //ingestion/docpipe/tests/image/structural:structure_test`.
 5. **Re-check the operator against the new release.** It uses docling-pipelines
-   internals (`AbstractOperator`, metrics keys, `chunked_content`'s shape), and
-   its unit tests aren't Bazel targets yet. The last check ran them ad hoc
-   inside the image, with pytest and moto installed into a throwaway container.
+   internals (`AbstractOperator`, metrics keys, `chunked_content`'s shape).
+   After `bazel run //ingestion/docpipe/src/image:tarball`, run
+   `bazel test //ingestion/docpipe:test.docker`: its operator tests run inside
+   the image, against the operator it ships, with pinned pytest and moto
+   installed into a throwaway container.
 
 ## Gotchas
 

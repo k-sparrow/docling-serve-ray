@@ -1,0 +1,26 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+load("//tools/testing:pytest.bzl", py_test = "pytest_test")
+
+# docling-serve must run our patched image (the 429 handler in
+# src/patches/docling_serve/app.py), never upstream's. Fails if ray-head,
+# ray-worker or docling-serve in this stack's compose files names anything but
+# a docling-serve-ray-patched tag, or if any compose file in the repo names an
+# upstream docling-project image. Static: no Docker, so it runs in
+# `bazel test //...`.
+py_test(
+    name = "patched_image_test",
+    srcs = ["test_patched_image.py"],
+    data = [
+        "//infra:docker-compose.yml",
+        "//ingestion/docpipe:docker-compose.yml",
+        "//orchestration:docker-compose.yml",
+        "//orchestration/tests/system:docker-compose.override.yml",
+        "//parsing:docker-compose.cpu.yml",
+        "//parsing:docker-compose.yml",
+        "//parsing/tests/integration:docker-compose.override.yml",
+    ],
+)

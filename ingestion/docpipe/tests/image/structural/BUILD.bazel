@@ -1,0 +1,19 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+load("@container_structure_test//:defs.bzl", "container_structure_test")
+
+# The composed docling-pipelines image: base from its Dockerfile, plus our
+# operators layer. `manual`, like the image itself: building it runs BuildX
+# against the host's Docker daemon, with network, for minutes on a cold
+# cache, so a plain `bazel test //...` sweep skips it.
+#   bazel test //ingestion/docpipe/tests/image/structural:structure_test
+container_structure_test(
+    name = "structure_test",
+    configs = ["structure_test.yaml"],
+    image = "//ingestion/docpipe/src/image:image",
+    tags = ["manual"],
+    visibility = ["//ingestion/docpipe:__pkg__"],
+)

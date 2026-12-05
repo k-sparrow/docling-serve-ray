@@ -24,7 +24,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-FLOW = Path(__file__).resolve().parents[1] / "flows" / "index_docling_chunks.json"
+FLOW = (
+    Path(__file__).resolve().parents[1] / "src" / "flows" / "index_docling_chunks.json"
+)
 TERMINAL = {
     "Canceled",
     "Failed",

@@ -1,0 +1,29 @@
+# -------------------------------------
+# Copyright (c) 2026, Dror Kabely
+# -------------------------------------
+#
+
+load("@pip//:requirements.bzl", "requirement")
+load("//tools/testing:pytest.bzl", py_test = "pytest_test")
+
+# The operator tests run inside the docpipe image, against the operator it
+# ships: they import docling-pipelines, which exists only there. Needs the
+# host's Docker daemon, the image already loaded
+# (`bazel run //ingestion/docpipe/src/image:tarball`) and the network (pip
+# installs pytest and moto into the throwaway container).
+py_test(
+    name = "test_operators_in_image",
+    timeout = "long",
+    srcs = ["test_operators_in_image.py"],
+    data = [
+        "test_flow_e2e.py",
+        "test_s3_chunks_reader.py",
+    ],
+    tags = [
+        "integration",
+        "local",
+        "manual",
+    ],
+    visibility = ["//ingestion/docpipe:__pkg__"],
+    deps = [requirement("docker")],
+)

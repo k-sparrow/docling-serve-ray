@@ -13,7 +13,7 @@
 # orchestration's chunk workflow, but this stack never talks to it:
 #
 #   docker compose -f infra/docker-compose.yml up -d
-#   bazel run //ingestion/docpipe:tarball                      # the docpipe image
+#   bazel run //ingestion/docpipe/src/image:tarball    # the docpipe image
 #   docker compose -f ingestion/docpipe/docker-compose.yml up -d
 #
 # Postgres is this project's own (`postgres`, private): Prefect's database and
@@ -35,7 +35,7 @@ x-s3-secret: &s3-secret ${INGESTION_S3_SECRET_KEY:-ingestion-dev-secret}
 x-docpipe-env: &docpipe-env
   # Prefect: flow runs are recorded on prefect-server. A flow still runs inside
   # the API process unless its global_config picks the work-pool strategy
-  # (see flows/), which hands its batches to docpipe-worker.
+  # (see src/flows/), which hands its batches to docpipe-worker.
   PREFECT_MODE: server
   PREFECT_API_URL: http://prefect-server:4200/api
   # The image's default Prefect home (/opt/app-root/src/.prefect) isn't
@@ -136,8 +136,8 @@ services:
       retries: 30
 
   docpipe-api:
-    # Built via `bazel run //ingestion/docpipe:tarball`: docling-pipelines v2.1.0
-    # plus our operators (s3_chunks_reader).
+    # Built via `bazel run //ingestion/docpipe/src/image:tarball`:
+    # docling-pipelines v2.1.0 plus our operators (s3_chunks_reader).
     image: docling-serve-ray-docpipe:latest
     depends_on:
       prefect-server:
@@ -262,10 +262,10 @@ volumes:
 
 configs:
   opensearch-docling-chunks:
-    # The OpenSearch index template flows/index_docling_chunks.json names in
+    # The OpenSearch index template src/flows/index_docling_chunks.json names in
     # schema_template_path (it re-types s3_chunks_reader's list fields).
     # Mounted into the API and the worker: either may run the vectordb node.
-    file: ./flows/opensearch_docling_chunks.v1.json
+    file: ./src/flows/opensearch_docling_chunks.v1.json
   docpipe-config:
     # docling-pipelines' config file (DOCPIPE_CONFIG_PATH). Job stats and
     # incremental metadata go to Postgres, so the API and the worker see the
