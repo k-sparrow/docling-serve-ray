@@ -41,6 +41,14 @@ alias(
     actual = "//tools/format",
 )
 
+# The dev stack, every project in dependency order:
+#   bazel run //:stack -- up orchestration     # infra, parsing, orchestration
+#   bazel run //:stack -- down --all orchestration
+alias(
+    name = "stack",
+    actual = "//tools/stack",
+)
+
 # bazel run //:gazelle -- generates/updates the go_library/go_binary/go_test
 # rules from Go sources and imports (Go only: there's no Python plugin here,
 # Python BUILD files stay hand-written).
